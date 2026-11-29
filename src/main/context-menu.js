@@ -5,6 +5,7 @@ const { isTrusted } = require('./config');
 const { isSafeExternalUrl, openSafeExternal } = require('./security');
 const { ctx } = require('./state');
 const { guessFileName, saveImageFromUrl } = require('./image-save');
+const { hasClipboardFiles, pasteClipboardFilesToView } = require('./clipboard-files');
 
 function probeImageAt(wc, x, y) {
   const code = `(function(x,y){
@@ -65,16 +66,34 @@ async function showContextMenu(wc, params) {
     menu.append(new MenuItem({ type: 'separator' }));
   }
 
+  const canPasteFiles = isTrusted(wc.getURL()) && hasClipboardFiles();
+
   if (params.isEditable) {
     const f = params.editFlags || {};
     menu.append(new MenuItem({ label: '剪切', role: 'cut', enabled: !!f.canCut }));
     menu.append(new MenuItem({ label: '复制', role: 'copy', enabled: !!f.canCopy }));
     menu.append(new MenuItem({ label: '粘贴', role: 'paste', enabled: !!f.canPaste }));
+    if (canPasteFiles) {
+      menu.append(new MenuItem({
+        label: '粘贴文件 (Ctrl+V)',
+        click: () => { pasteClipboardFilesToView(wc).catch(() => {}); },
+      }));
+    }
     menu.append(new MenuItem({ label: '全选', role: 'selectAll' }));
     menu.append(new MenuItem({ type: 'separator' }));
-  } else if (params.selectionText) {
-    menu.append(new MenuItem({ label: '复制', role: 'copy' }));
-    menu.append(new MenuItem({ type: 'separator' }));
+  } else {
+    if (params.selectionText) {
+      menu.append(new MenuItem({ label: '复制', role: 'copy' }));
+    }
+    if (canPasteFiles) {
+      menu.append(new MenuItem({
+        label: '粘贴文件 (Ctrl+V)',
+        click: () => { pasteClipboardFilesToView(wc).catch(() => {}); },
+      }));
+    }
+    if (params.selectionText || canPasteFiles) {
+      menu.append(new MenuItem({ type: 'separator' }));
+    }
   }
 
   menu.append(new MenuItem({ label: '刷新 (F5)', click: () => wc.reload() }));

@@ -4,6 +4,34 @@ const { ipcRenderer, contextBridge } = require('electron');
 
 const MIN_GAP_MS = 2500;
 let lastPing = 0;
+let pasteFilesHandler = null;
+let pendingPasteFiles = null;
+
+ipcRenderer.on('site:paste-files', (_event, payload) => {
+  if (typeof pasteFilesHandler === 'function') {
+    try {
+      pasteFilesHandler(payload);
+    } catch {
+      /* ignore */
+    }
+  } else {
+    pendingPasteFiles = payload;
+  }
+});
+
+contextBridge.exposeInMainWorld('__cwOnPasteFiles', (cb) => {
+  if (typeof cb !== 'function' || pasteFilesHandler !== null) return;
+  pasteFilesHandler = cb;
+  if (pendingPasteFiles) {
+    const queued = pendingPasteFiles;
+    pendingPasteFiles = null;
+    try {
+      pasteFilesHandler(queued);
+    } catch {
+      /* ignore */
+    }
+  }
+});
 
 contextBridge.exposeInMainWorld('__cwRememberLogin', (payload) => {
   try {

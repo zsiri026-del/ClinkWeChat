@@ -11,6 +11,7 @@ const { cancelCookieCheck } = require('./cookies');
 const { bindViewEvents } = require('./view-events');
 
 let hookSource = null;
+let pasteHookSource = null;
 let layoutTimer = null;
 
 function loadHookSource() {
@@ -23,10 +24,22 @@ function loadHookSource() {
   return hookSource;
 }
 
+function loadPasteHookSource() {
+  if (pasteHookSource !== null) return pasteHookSource;
+  try {
+    pasteHookSource = fs.readFileSync(path.join(__dirname, '..', 'inject', 'paste-files-hook.js'), 'utf8');
+  } catch {
+    pasteHookSource = '';
+  }
+  return pasteHookSource;
+}
+
 function injectActivityHook(wc) {
+  if (!wc || wc.isDestroyed()) return;
   const code = loadHookSource();
-  if (!code || !wc || wc.isDestroyed()) return;
-  wc.executeJavaScript(code, true).catch((err) => dbg('inject-failed:' + err));
+  if (code) wc.executeJavaScript(code, true).catch((err) => dbg('inject-failed:' + err));
+  const pasteCode = loadPasteHookSource();
+  if (pasteCode) wc.executeJavaScript(pasteCode, true).catch((err) => dbg('paste-inject-failed:' + err));
 }
 
 function layoutView() {

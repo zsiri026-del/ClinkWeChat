@@ -1,5 +1,24 @@
 # 变更记录
 
+## 2.2.2 — 2026-11-29
+
+### [2026-11-29 20:00:00] fix: 修复显卡驱动更新后任务栏空白图标、新增对话框 Ctrl+V 粘贴文件、桌面图标更名为「技术chat」
+
+- 变更：
+  1. **任务栏空白图标彻底修复**：
+     - 新增纯 Node ICO 构建器 `scripts/build-ico.js` 并更新 `scripts/render-icon.js`，将 `assets/icon-v2.ico` 从全 PNG 帧重建为 Windows 标准混合多尺寸格式（`16/24/32/48/64/128` 均为 32-bit BGRA BMP DIB + 1-bit AND mask，`256` 保留 PNG 帧），消除显卡驱动/DPI 重置后 Win32 无法解码小尺寸 PNG ICO 导致的白纸/空白图标问题；
+     - 新增 `src/main/window-icon.js`，窗口创建改用 `icon-v2.png` 加载 `nativeImage`，同步维护稳定路径 `%APPDATA%\clink-wechat\app-icon.ico` 并绑定 `win.setAppDetails({ appId, appIconPath, appIconIndex: 0 })`，同时监听 `show` / `restore` / `display-metrics-changed` / `display-added` / `display-removed` 与 GPU 进程重启事件（`child-process-gone`）防抖自愈刷新图标，关闭窗口时自动解绑防泄漏。
+  2. **对话框支持 Ctrl+V（及右键菜单）粘贴本地文件**：
+     - 新增 `src/main/clipboard-files.js`，仅在剪贴板存在本地文件（`FileNameW` / `CF_HDROP`）时拦截受信域的 `Ctrl+V`（不干扰纯文本与截图原生粘贴），支持单文件与多文件读取、中文路径、MIME 识别与安全上限校验（单文件 ≤ 50MB、单次 ≤ 10 个、总计 ≤ 100MB、跳过文件夹并明确提示）；
+     - 新增 `src/inject/paste-files-hook.js` 与 `src/site-preload.js` 单向推送通道（网页无法主动拉取剪贴板），在主世界构造原生 `File` / `DataTransfer`，按文件类型与 `accept` 智能匹配最合适的文件/图片 `<input type="file">` 触发上传（无匹配 input 时自动回退派发 `paste` / `drop` 事件），内置登录页防误触保护与右下角轻量提示；右键菜单同步新增「粘贴文件 (Ctrl+V)」。
+  3. **桌面图标名称改为「技术chat」**：
+     - 更新 `package.json` 的 `build.nsis.shortcutName` 与 `src/main/shortcut.js` 的 `SHORTCUT_NAME` 为 `技术chat`，保持 `name: "clink-wechat"` 不变以确保 `%APPDATA%\clink-wechat` 数据与账号无缝兼容；
+     - 启动后安全检测并平滑迁移属于本应用的旧桌面快捷方式 `客服在线平台.lnk` 为 `技术chat.lnk` 并刷新图标。
+- 文件：`assets/icon-v2.ico`、`scripts/build-ico.js`、`scripts/render-icon.js`、`src/main/window-icon.js`、`src/main/window.js`、`src/main/clipboard-files.js`、`src/inject/paste-files-hook.js`、`src/site-preload.js`、`src/main/view.js`、`src/main/view-events.js`、`src/main/context-menu.js`、`src/main/shortcut.js`、`src/main/index.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`（62 个源码文件通过）、`npm test`（12/12 通过）。
+
+---
+
 ## 2.2.1 — 2026-11-27
 
 ### [2026-11-27 19:15:00] fix: 全面安全加固与热更新稳定性修复（修复 Codex 全量审查 21 项问题）

@@ -2,11 +2,12 @@
 
 const { BrowserWindow, screen } = require('electron');
 const path = require('node:path');
-const { assetPath, ROOT, TARGET_URL } = require('./config');
+const { ROOT, TARGET_URL } = require('./config');
 const { ctx, send, setTrackedTimeout, clearTrackedTimeout } = require('./state');
 const { settings, readWindowState, saveWindowState } = require('./store');
 const { sanitizeBounds } = require('./bounds');
 const { clearAttention } = require('./attention');
+const { loadWindowIcon, applyWindowIcon, watchWindowIconHealth } = require('./window-icon');
 const { createSiteView, layoutView, scheduleLayoutView, destroySiteView } = require('./view');
 const { createTray, hasTray, hideToTray, refreshTrayMenu } = require('./tray');
 const { runDiagIfNeeded } = require('./diag');
@@ -29,7 +30,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#0f172a',
     title: '客服在线平台',
-    icon: assetPath('icon-v2.ico'),
+    icon: loadWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
@@ -40,6 +41,8 @@ function createWindow() {
   });
 
   ctx.win = win;
+  applyWindowIcon(win);
+  watchWindowIconHealth(win);
   win.setMenu(null);
   win.loadFile(path.join(__dirname, '..', 'index.html'));
   const view = createSiteView(win);
@@ -57,6 +60,7 @@ function createWindow() {
     clearTrackedTimeout(showFallbackTimer);
     showFallbackTimer = null;
     ctx.win.show();
+    applyWindowIcon(ctx.win);
     layoutView();
     createTray(createWindow);
   };
