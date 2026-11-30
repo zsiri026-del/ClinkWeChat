@@ -393,3 +393,9 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   assert.equal(stopped, true);
   assert.ok(dropReceived && dropReceived.type === 'drop');
 });
+
+test('image-fetch does not pass forbidden Referer header to Electron session.fetch', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'main', 'image-fetch.js'), 'utf8');
+  assert.equal(/headers\.Referer\s*=/.test(src), false, '不应向 session.fetch headers 写入禁用 Referer 头');
+  assert.match(src, /credentials:\s*'include'/);
+});

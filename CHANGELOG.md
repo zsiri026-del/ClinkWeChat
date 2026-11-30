@@ -1,5 +1,20 @@
 # 变更记录
 
+## 2.3.1 — 2026-11-30
+
+### [2026-11-30 17:26:00] fix: 修复 Electron 45 下图片右键另存为报 net::ERR_BLOCKED_BY_CLIENT 失败问题
+
+- 根因：
+  - Electron 45 底层 Chromium `URLLoader` 禁止在 `session.fetch(url, { headers })` 中手动传入 `Referer` 请求头，此前 `src/main/image-fetch.js` 主动设置 `headers.Referer` 导致所有 `http(s)` 图片另存为均被直接拦截并抛出 `net::ERR_BLOCKED_BY_CLIENT`。
+- 变更：
+  1. `src/main/image-fetch.js` 移除 `session.fromPartition(PARTITION).fetch` 中的手动 `Referer` 请求头并显式启用 `credentials: 'include'`，完整保留工作台会话 Cookie 与 302 重定向能力；
+  2. 若个别外链图片因严格防盗链返回 HTTP 403，自动回退使用 Node 原生 `fetch` 携带 `Referer` 重试获取原图；
+  3. `tests/features.test.mjs` 新增防回归校验，确保 `session.fetch` 不再传入禁用 `Referer` 头。
+- 文件：`src/main/image-fetch.js`、`tests/features.test.mjs`、`package.json`、`src/index.html`、`CHANGELOG.md`
+- 验证：本机 Electron 45.2.3 实测验证、`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.3.0 — 2026-11-30
 
 ### [2026-11-30 16:25:00] release: 定版 v2.3.0 正式版，移除任务栏图标与粘贴链路两个临时调试日志模块

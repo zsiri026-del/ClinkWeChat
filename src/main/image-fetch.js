@@ -51,15 +51,32 @@ async function readStreamLimited(body, maxBytes, onAbort) {
 
 async function fetchBytes(url) {
   const headers = {};
+  let referer = '';
   if (ctx.view && !ctx.view.webContents.isDestroyed()) {
-    const cur = ctx.view.webContents.getURL();
-    if (cur) headers.Referer = cur;
-    headers['User-Agent'] = ctx.view.webContents.getUserAgent();
+    referer = ctx.view.webContents.getURL() || '';
+    const ua = ctx.view.webContents.getUserAgent();
+    if (ua) headers['User-Agent'] = ua;
   }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('图片下载超时')), 30000);
   try {
-    const res = await session.fromPartition(PARTITION).fetch(url, { headers, signal: ac.signal });
+    // Electron 45 Chromium URLLoader blocks manual `Referer` in session.fetch headers with ERR_BLOCKED_BY_CLIENT.
+    let res = await session.fromPartition(PARTITION).fetch(url, {
+      headers,
+      credentials: 'include',
+      signal: ac.signal,
+    });
+    if (res.status === 403 && referer && /^https?:/i.test(url) && typeof globalThis.fetch === 'function') {
+      try {
+        const retry = await globalThis.fetch(url, {
+          headers: { ...headers, Referer: referer },
+          signal: ac.signal,
+        });
+        if (retry.ok) res = retry;
+      } catch {
+        /* keep original 403 response */
+      }
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const len = Number(res.headers.get('content-length') || 0);
     if (len > MAX_IMG_BYTES) throw new Error('图片体积超过 50MB 上限');
