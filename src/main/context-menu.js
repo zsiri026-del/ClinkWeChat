@@ -46,7 +46,7 @@ async function showContextMenu(wc, params) {
       enabled: params.mediaType === 'image',
       click: () => { try { wc.copyImageAt(params.x, params.y); } catch {} },
     }));
-    menu.append(new MenuItem({ label: '复制图片地址', click: () => clipboard.writeText(imgUrl) }));
+    menu.append(new MenuItem({ label: '复制图片地址', click: () => { Promise.resolve(clipboard.writeText(imgUrl)).catch(() => {}); } }));
     menu.append(new MenuItem({
       label: '在浏览器中打开图片',
       enabled: isSafeExternalUrl(imgUrl),
@@ -62,28 +62,28 @@ async function showContextMenu(wc, params) {
       enabled: canOpen,
       click: () => (isTrusted(params.linkURL) ? wc.loadURL(params.linkURL) : openSafeExternal(params.linkURL)),
     }));
-    menu.append(new MenuItem({ label: '复制链接地址', click: () => clipboard.writeText(params.linkURL) }));
+    menu.append(new MenuItem({ label: '复制链接地址', click: () => { Promise.resolve(clipboard.writeText(params.linkURL)).catch(() => {}); } }));
     menu.append(new MenuItem({ type: 'separator' }));
   }
 
-  const canPasteFiles = isTrusted(wc.getURL()) && hasClipboardFiles();
+  const canPasteFiles = isTrusted(wc.getURL()) && (await hasClipboardFiles());
 
   if (params.isEditable) {
     const f = params.editFlags || {};
-    menu.append(new MenuItem({ label: '剪切', role: 'cut', enabled: !!f.canCut }));
-    menu.append(new MenuItem({ label: '复制', role: 'copy', enabled: !!f.canCopy }));
-    menu.append(new MenuItem({ label: '粘贴', role: 'paste', enabled: !!f.canPaste }));
+    menu.append(new MenuItem({ label: '剪切', enabled: !!f.canCut, click: () => wc.cut() }));
+    menu.append(new MenuItem({ label: '复制', enabled: !!f.canCopy, click: () => wc.copy() }));
+    menu.append(new MenuItem({ label: '粘贴', enabled: !!f.canPaste, click: () => wc.paste() }));
     if (canPasteFiles) {
       menu.append(new MenuItem({
         label: '粘贴文件 (Ctrl+V)',
         click: () => { pasteClipboardFilesToView(wc).catch(() => {}); },
       }));
     }
-    menu.append(new MenuItem({ label: '全选', role: 'selectAll' }));
+    menu.append(new MenuItem({ label: '全选', click: () => wc.selectAll() }));
     menu.append(new MenuItem({ type: 'separator' }));
   } else {
     if (params.selectionText) {
-      menu.append(new MenuItem({ label: '复制', role: 'copy' }));
+      menu.append(new MenuItem({ label: '复制', click: () => wc.copy() }));
     }
     if (canPasteFiles) {
       menu.append(new MenuItem({

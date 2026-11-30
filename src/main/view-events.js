@@ -7,7 +7,6 @@ const { checkTitleUnread } = require('./attention');
 const { scheduleAutoFill, cancelAutoFill } = require('./autofill');
 const { scheduleCookieCheck } = require('./cookies');
 const { showContextMenu } = require('./context-menu');
-const { hasClipboardFiles, pasteClipboardFilesToView } = require('./clipboard-files');
 
 function bindViewEvents(view, injectHookFn) {
   const wc = view.webContents;
@@ -84,21 +83,6 @@ function bindViewEvents(view, injectHookFn) {
 
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    if (
-      input.control &&
-      !input.alt &&
-      !input.meta &&
-      !input.shift &&
-      (input.key.toLowerCase() === 'v' || input.code === 'KeyV') &&
-      isTrusted(wc.getURL()) &&
-      hasClipboardFiles()
-    ) {
-      event.preventDefault();
-      if (!input.isAutoRepeat) {
-        pasteClipboardFilesToView(wc).catch((err) => dbg('paste-files-err:' + err));
-      }
-      return;
-    }
     if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) {
       wc.reload();
       event.preventDefault();

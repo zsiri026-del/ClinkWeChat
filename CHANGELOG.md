@@ -1,5 +1,20 @@
 # 变更记录
 
+## 2.2.4 — 2026-11-30
+
+### [2026-11-30 11:18:00] fix: 紧急修复 Electron 45 异步 clipboard 变更导致聊天界面复制粘贴失效问题
+
+- 根因：
+  - Electron 45 将 `clipboard.has()` 升级为返回 `Promise<boolean>` 并移除 `clipboard.readBuffer()`；此前 `view-events.js` 在同步 `before-input-event` 中判断 `if (hasClipboardFiles())` 时恒将 Promise 判定为真值，导致所有 `Ctrl+V`（含纯文本与截图图片）均被 `event.preventDefault()` 误拦截且后续读剪贴板失败。
+- 变更：
+  1. **彻底移除 `before-input-event` 对 `Ctrl+V` 的同步拦截**：文本与图片复制粘贴 100% 回归 Chromium 原生行为，绝不再误吞；
+  2. **原生 `paste` 冒泡接管非图片文件粘贴**：`src/inject/paste-files-hook.js` 直接监听冒泡阶段 `paste` 事件，纯文本与纯图片完全放行交由网站原生处理，仅在包含非图片本地文件且页面未处理时将 Chromium 原生 `clipboardData.files` 自动路由至文件上传 `<input type="file">`；
+  3. **全面适配 Electron 45 异步 `clipboard` API 与右键菜单**：`src/main/clipboard-files.js` 改用异步 `clipboard.has('text/uri-list')` 与 `clipboard.read()` + `fileURLToPath` 读取文件列表（保留 PowerShell 回退）；`src/main/context-menu.js` 改为 `await hasClipboardFiles()` 并将剪切/复制/粘贴/全选改为显式调用 `wc.cut()/copy()/paste()/selectAll()`。
+- 文件：`src/main/view-events.js`、`src/main/clipboard-files.js`、`src/main/context-menu.js`、`src/inject/paste-files-hook.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Electron 45.2.3 实机剪贴板与原生多文件粘贴实测通过。
+
+---
+
 ## 2.2.3 — 2026-11-30
 
 ### [2026-11-30 10:36:00] fix: 重新设计「技术chat」新图标、彻底修复运行时任务栏空白图标并全面统一名称

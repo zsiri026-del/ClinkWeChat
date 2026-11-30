@@ -2,6 +2,9 @@
   if (window.__cwPasteFilesHooked) return 'already-hooked';
   window.__cwPasteFilesHooked = true;
 
+  var MAX_FILES = 10;
+  var MAX_SINGLE_BYTES = 50 * 1024 * 1024;
+  var MAX_TOTAL_BYTES = 100 * 1024 * 1024;
   var toastEl = null;
   var toastTimer = null;
 
@@ -64,6 +67,13 @@
       }
     } catch (e) {}
     return docs;
+  }
+
+  function isImageFile(file) {
+    var mime = String((file && file.type) || '').toLowerCase();
+    if (mime.indexOf('image/') === 0) return true;
+    var name = String((file && file.name) || '').toLowerCase();
+    return /\.(png|jpe?g|gif|webp|bmp|svg|ico|heic|jfif)$/.test(name);
   }
 
   function fileMatchesAccept(file, acceptAttr) {
@@ -151,7 +161,7 @@
   }
 
   function findBestFileInput(files) {
-    var allImages = files.every(function (f) { return String(f.type || '').indexOf('image/') === 0; });
+    var allImages = files.every(isImageFile);
     var docs = collectDocs();
     var best = null;
     var bestScore = -1e9;
@@ -243,7 +253,7 @@
     }
   }
 
-  function dispatchFallbackEvents(files) {
+  function dispatchFallbackEvents(files, allowSyntheticPaste) {
     var docs = collectDocs();
     for (var d = 0; d < docs.length; d++) {
       var target = findChatEditable(docs[d]);
@@ -253,15 +263,17 @@
       for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
 
       var handled = false;
-      try {
-        var pasteEv = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt,
-        });
-        target.dispatchEvent(pasteEv);
-        handled = pasteEv.defaultPrevented;
-      } catch (e) {}
+      if (allowSyntheticPaste) {
+        try {
+          var pasteEv = new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          });
+          target.dispatchEvent(pasteEv);
+          handled = pasteEv.defaultPrevented;
+        } catch (e) {}
+      }
 
       if (!handled) {
         try {
@@ -275,6 +287,109 @@
       if (handled) return true;
     }
     return false;
+  }
+
+  function deliverFiles(files, notice, allowSyntheticPaste) {
+    var match = findBestFileInput(files);
+    if (match) {
+      assignFilesToInput(match.input, match.files);
+      var label = match.files.length === 1
+        ? '已粘贴文件：' + match.files[0].name
+        : '已粘贴 ' + match.files.length + ' 个文件';
+      if (notice) label += '（' + notice + '）';
+      showToast(label, false);
+      return true;
+    }
+
+    if (dispatchFallbackEvents(files, allowSyntheticPaste)) {
+      var fbLabel = files.length === 1
+        ? '已尝试粘贴文件：' + files[0].name
+        : '已尝试粘贴 ' + files.length + ' 个文件';
+      showToast(fbLabel, false);
+      return true;
+    }
+
+    showToast('当前页面未找到文件上传入口，请先打开对话窗口', true);
+    return false;
+  }
+
+  function filterNativeFiles(clipboardData) {
+    var raw = [];
+    if (clipboardData.items && clipboardData.items.length) {
+      for (var i = 0; i < clipboardData.items.length; i++) {
+        var it = clipboardData.items[i];
+        if (!it || it.kind !== 'file') continue;
+        try {
+          if (typeof it.webkitGetAsEntry === 'function') {
+            var entry = it.webkitGetAsEntry();
+            if (entry && entry.isDirectory) continue;
+          }
+        } catch (e) {}
+        var f = typeof it.getAsFile === 'function' ? it.getAsFile() : null;
+        if (f) raw.push(f);
+      }
+    }
+    if (!raw.length && clipboardData.files && clipboardData.files.length) {
+      for (var j = 0; j < clipboardData.files.length; j++) {
+        raw.push(clipboardData.files[j]);
+      }
+    }
+
+    var valid = [];
+    var skippedReason = '';
+    var total = 0;
+    for (var k = 0; k < raw.length; k++) {
+      var file = raw[k];
+      if (valid.length >= MAX_FILES) {
+        if (!skippedReason) skippedReason = '单次最多粘贴 ' + MAX_FILES + ' 个文件';
+        continue;
+      }
+      var size = Number(file.size || 0);
+      if (size > MAX_SINGLE_BYTES) {
+        if (!skippedReason) skippedReason = '超过单文件 50MB 限制';
+        continue;
+      }
+      if (total + size > MAX_TOTAL_BYTES) {
+        if (!skippedReason) skippedReason = '超过单次总大小 100MB 限制';
+        continue;
+      }
+      total += size;
+      valid.push(file);
+    }
+    return { valid: valid, skippedReason: skippedReason, rawCount: raw.length };
+  }
+
+  function onNativePaste(e) {
+    if (!e || e.defaultPrevented) return;
+    if (hasVisiblePasswordInput(document)) return;
+    var cd = e.clipboardData;
+    if (!cd) return;
+
+    var res = filterNativeFiles(cd);
+    // Pure text / HTML paste: leave 100% untouched for native browser paste.
+    if (!res.rawCount) return;
+
+    // Pure image / screenshot paste: leave untouched for the site's native image paste handler.
+    if (res.valid.length && res.valid.every(isImageFile)) return;
+
+    if (!res.valid.length) {
+      if (res.skippedReason) {
+        e.preventDefault();
+        showToast(res.skippedReason, true);
+      }
+      return;
+    }
+
+    if (deliverFiles(res.valid, res.skippedReason, false)) {
+      e.preventDefault();
+    }
+  }
+
+  function bindPasteListener(doc) {
+    if (!doc || typeof doc.addEventListener !== 'function') return;
+    if (doc.__cwPasteListenerBound) return;
+    doc.__cwPasteListenerBound = true;
+    doc.addEventListener('paste', onNativePaste, false);
   }
 
   function handlePasteFiles(payload) {
@@ -300,27 +415,11 @@
     }
     if (!files.length) return;
 
-    var match = findBestFileInput(files);
-    if (match) {
-      assignFilesToInput(match.input, match.files);
-      var label = match.files.length === 1
-        ? '已粘贴文件：' + match.files[0].name
-        : '已粘贴 ' + match.files.length + ' 个文件';
-      if (payload.notice) label += '（' + payload.notice + '）';
-      showToast(label, false);
-      return;
-    }
-
-    if (dispatchFallbackEvents(files)) {
-      var fbLabel = files.length === 1
-        ? '已尝试粘贴文件：' + files[0].name
-        : '已尝试粘贴 ' + files.length + ' 个文件';
-      showToast(fbLabel, false);
-      return;
-    }
-
-    showToast('当前页面未找到文件上传入口，请先打开对话窗口', true);
+    deliverFiles(files, payload.notice || '', true);
   }
+
+  var docs = collectDocs();
+  for (var i = 0; i < docs.length; i++) bindPasteListener(docs[i]);
 
   if (typeof window.__cwOnPasteFiles === 'function') {
     window.__cwOnPasteFiles(handlePasteFiles);

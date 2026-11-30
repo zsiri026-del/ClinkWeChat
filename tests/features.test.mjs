@@ -68,12 +68,25 @@ test('clipboard-files parses FileNameW, CF_HDROP, MIME types, and enforces limit
   const {
     parseFileNameWBuffer,
     parseDropFilesBuffer,
+    parseUriList,
     guessMimeType,
     collectValidFiles,
   } = require('../src/main/clipboard-files.js');
 
   const fileNameW = Buffer.from('C:\\Users\\测试\\报告.pdf\0trailing', 'utf16le');
   assert.equal(parseFileNameWBuffer(fileNameW), 'C:\\Users\\测试\\报告.pdf');
+
+  const uriPaths = parseUriList('# comment\r\nfile:///E:/Antigravity/%E6%B5%8B%E8%AF%95.pdf\r\nfile:///C:/a/b%20c.txt\r\n');
+  assert.equal(uriPaths.length, 2);
+  assert.ok(uriPaths[0].endsWith('测试.pdf'));
+  assert.ok(uriPaths[1].endsWith('b c.txt'));
+
+  const viewEventsSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'view-events.js'), 'utf8');
+  assert.equal(viewEventsSrc.includes('hasClipboardFiles'), false, 'before-input-event 不应同步拦截 Ctrl+V');
+  const ctxMenuSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'context-menu.js'), 'utf8');
+  assert.match(ctxMenuSrc, /await hasClipboardFiles\(\)/);
+  assert.match(ctxMenuSrc, /wc\.copy\(\)/);
+  assert.match(ctxMenuSrc, /wc\.paste\(\)/);
 
   const header = Buffer.alloc(20);
   header.writeUInt32LE(20, 0);
@@ -191,9 +204,13 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   };
   void origImgDispatch;
 
+  const pasteListeners = [];
   const fakeDoc = {
     activeElement: null,
     body: { appendChild: () => {} },
+    addEventListener: (type, fn) => {
+      if (type === 'paste') pasteListeners.push(fn);
+    },
     createElement: () => ({
       setAttribute: () => {},
       style: {},
@@ -283,6 +300,51 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
     files: [{ name: 'note.txt', type: 'text/plain', lastModified: 4, data: new Uint8Array([65]) }],
     notice: '',
   });
-  assert.ok(fallbackEvents.includes('paste'));
-  assert.ok(fallbackEvents.includes('drop'));
+  // 验证原生 paste 事件：纯文本与纯图片完全放行，仅非图片本地文件路由到文件上传框
+  assert.equal(pasteListeners.length, 1);
+  const onPaste = pasteListeners[0];
+  fakeDoc.querySelectorAll = (sel) => (sel === 'input[type="file"]' ? [imgInput, fileInput] : []);
+
+  // 1) 纯文本粘贴：不阻止默认行为、不触发文件上传
+  eventsLog.length = 0;
+  let prevented = false;
+  onPaste({
+    defaultPrevented: false,
+    preventDefault: () => { prevented = true; },
+    clipboardData: { items: [{ kind: 'string', type: 'text/plain' }], files: [] },
+  });
+  assert.equal(prevented, false);
+  assert.equal(eventsLog.length, 0);
+
+  // 2) 纯图片粘贴：完全交由页面原生图片粘贴处理，不拦截
+  eventsLog.length = 0;
+  prevented = false;
+  const nativePng = { name: 'snap.png', type: 'image/png', size: 128 };
+  onPaste({
+    defaultPrevented: false,
+    preventDefault: () => { prevented = true; },
+    clipboardData: {
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => nativePng }],
+      files: [nativePng],
+    },
+  });
+  assert.equal(prevented, false);
+  assert.equal(eventsLog.length, 0);
+
+  // 3) 非图片本地文件粘贴：自动路由到文件上传框并阻止插入文件名文本
+  eventsLog.length = 0;
+  prevented = false;
+  const nativePdf = { name: '手册.pdf', type: 'application/pdf', size: 2048 };
+  onPaste({
+    defaultPrevented: false,
+    preventDefault: () => { prevented = true; },
+    clipboardData: {
+      items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => nativePdf }],
+      files: [nativePdf],
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(fileInput.files.length, 1);
+  assert.equal(fileInput.files[0].name, '手册.pdf');
+  assert.ok(eventsLog.some((e) => e.id === 'file-upload' && e.type === 'change'));
 });

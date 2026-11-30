@@ -4,12 +4,13 @@ const { clipboard } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { isTrusted, dbg } = require('./config');
 
 const MAX_FILES_PER_PASTE = 10;
 const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
-const PS_TIMEOUT_MS = 1200;
+const PS_TIMEOUT_MS = 2500;
 
 const MIME_MAP = Object.freeze({
   '.png': 'image/png',
@@ -85,12 +86,39 @@ function parseDropFilesBuffer(buf) {
   return out;
 }
 
-function hasClipboardFiles() {
-  try {
-    if (process.platform === 'win32') {
-      return clipboard.has('FileNameW') || clipboard.has('CF_HDROP');
+function parseUriList(uriListText) {
+  if (typeof uriListText !== 'string' || !uriListText.trim()) return [];
+  const out = [];
+  for (const rawLine of uriListText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (/^file:\/\//i.test(line)) {
+      try {
+        out.push(fileURLToPath(line));
+      } catch {
+        /* ignore malformed file URI */
+      }
     }
-    return clipboard.has('text/uri-list');
+  }
+  return out;
+}
+
+async function hasClipboardFiles() {
+  try {
+    if (typeof clipboard.has === 'function') {
+      const hasUriList = await Promise.resolve(clipboard.has('text/uri-list'));
+      if (hasUriList) return true;
+    }
+    if (process.platform === 'win32' && typeof clipboard.read === 'function') {
+      const items = await clipboard.read();
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const types = Array.isArray(item && item.types) ? item.types : [];
+          if (types.includes('text/uri-list')) return true;
+        }
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -124,31 +152,29 @@ function readDropListViaPowerShell() {
 }
 
 async function readClipboardFilePaths() {
-  if (process.platform !== 'win32') return [];
-
   try {
-    if (clipboard.has('CF_HDROP')) {
-      const dropPaths = parseDropFilesBuffer(clipboard.readBuffer('CF_HDROP'));
-      if (dropPaths.length > 0) return dropPaths;
+    if (typeof clipboard.read === 'function') {
+      const items = await clipboard.read();
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const types = Array.isArray(item && item.types) ? item.types : [];
+          if (!types.includes('text/uri-list')) continue;
+          const blob = await item.getType('text/uri-list');
+          const text = blob && typeof blob.text === 'function' ? await blob.text() : String(blob || '');
+          const parsed = parseUriList(text);
+          if (parsed.length > 0) return parsed;
+        }
+      }
     }
   } catch {
     /* fallback below */
   }
 
-  let fallbackSingle = '';
-  try {
-    if (clipboard.has('FileNameW')) {
-      fallbackSingle = parseFileNameWBuffer(clipboard.readBuffer('FileNameW'));
-    }
-  } catch {
-    fallbackSingle = '';
+  if (process.platform === 'win32') {
+    const psPaths = await readDropListViaPowerShell();
+    if (psPaths.length > 0) return psPaths;
   }
-
-  if (!fallbackSingle) return [];
-
-  const psPaths = await readDropListViaPowerShell();
-  if (psPaths.length > 0) return psPaths;
-  return [fallbackSingle];
+  return [];
 }
 
 function collectValidFiles(rawPaths, limits = {}) {
@@ -254,6 +280,7 @@ module.exports = {
   guessMimeType,
   parseFileNameWBuffer,
   parseDropFilesBuffer,
+  parseUriList,
   hasClipboardFiles,
   readClipboardFilePaths,
   collectValidFiles,
