@@ -8,8 +8,9 @@
   window.__cwPasteFilesHooked = true;
 
   var MAX_FILES = 10;
-  var MAX_SINGLE_BYTES = 50 * 1024 * 1024;
-  var MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+  var MAX_SINGLE_BYTES = 200 * 1024 * 1024;
+  var MAX_TOTAL_BYTES = 300 * 1024 * 1024;
+  var MAX_SNAPSHOT_BYTES = 80 * 1024 * 1024;
   var toastEl = null;
   var toastTimer = null;
 
@@ -333,14 +334,13 @@
       try { input.value = ''; } catch (e) {}
       input.files = dt.files;
       var assignedCount = input.files ? input.files.length : -1;
-      var inRes = input.dispatchEvent(new Event('input', { bubbles: true }));
       var chRes = input.dispatchEvent(new Event('change', { bubbles: true }));
       diag('assign-batch', {
         inputId: input.id || '',
         inputAccept: (input.getAttribute && input.getAttribute('accept')) || '',
         batchNames: batch.map(function (f) { return f.name; }),
+        batchSizes: batch.map(function (f) { return Number(f.size || 0); }),
         assignedCount: assignedCount,
-        inputEv: inRes,
         changeEv: chRes,
       });
     }
@@ -360,6 +360,27 @@
         }, delay);
       })(files[idx], idx * 240);
     }
+  }
+
+  function snapshotFileToMemory(file) {
+    if (!file || typeof file.arrayBuffer !== 'function') return Promise.resolve(file);
+    var size = Number(file.size || 0);
+    if (size <= 0 || size > MAX_SNAPSHOT_BYTES) return Promise.resolve(file);
+    var t0 = Date.now();
+    return file.arrayBuffer().then(
+      function (ab) {
+        var cloned = new File([ab], file.name, {
+          type: file.type || 'application/octet-stream',
+          lastModified: file.lastModified || Date.now(),
+        });
+        diag('file-snapshot-ok', { name: file.name, bytes: ab.byteLength, ms: Date.now() - t0 });
+        return cloned;
+      },
+      function (err) {
+        diag('file-snapshot-err', { name: file.name, err: String(err) });
+        return file;
+      },
+    );
   }
 
   function tryNativeDropOnTarget(files, preferredTarget) {
@@ -544,11 +565,11 @@
       }
       var size = Number(file.size || 0);
       if (size > MAX_SINGLE_BYTES) {
-        if (!skippedReason) skippedReason = '超过单文件 50MB 限制';
+        if (!skippedReason) skippedReason = '超过单文件 200MB 限制';
         continue;
       }
       if (total + size > MAX_TOTAL_BYTES) {
-        if (!skippedReason) skippedReason = '超过单次总大小 100MB 限制';
+        if (!skippedReason) skippedReason = '超过单次总大小 300MB 限制';
         continue;
       }
       total += size;
@@ -635,6 +656,20 @@
     }
 
     var preferredTarget = (e.target && e.target.nodeType === 1) ? e.target : document.activeElement;
+    var needsSnapshot = res.valid.some(function (f) {
+      var sz = Number((f && f.size) || 0);
+      return f && typeof f.arrayBuffer === 'function' && sz > 0 && sz <= MAX_SNAPSHOT_BYTES;
+    });
+
+    if (needsSnapshot && typeof Promise !== 'undefined' && typeof Promise.all === 'function') {
+      e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      Promise.all(res.valid.map(snapshotFileToMemory)).then(function (stableFiles) {
+        deliverFiles(stableFiles, res.skippedReason, false, 'capture-paste-mem', preferredTarget);
+      });
+      return;
+    }
+
     if (deliverFiles(res.valid, res.skippedReason, false, 'capture-paste', preferredTarget)) {
       e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();

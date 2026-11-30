@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2.2.10 — 2026-11-30
+
+### [2026-11-30 14:15:00] fix: 固化粘贴文件内存副本避免 NAS/大文件偶发上传失败，并放宽单文件上限至 200MB
+
+- 变更：
+  1. **粘贴文件内存固化**：`src/inject/paste-files-hook.js` 对 ≤ 80MB 的粘贴文件先通过 `file.arrayBuffer()` 克隆为独立不可变内存 `File` 后再写入 `#tinetFileLoader`，避免局域网 NAS 路径或连续复制切换剪贴板时句柄失效导致偶发上传失败；
+  2. **精简事件派发**：写入 `<input type="file">` 仅派发标准 `change` 事件，消除冗余 `input` 事件干扰；
+  3. **放宽大文件上限**：原生 `Ctrl+V` 单文件上限由 50MB 提升至 200MB（单次总计 300MB），支持直接粘贴大型安装包。
+- 文件：`src/inject/paste-files-hook.js`、`package.json`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.9 — 2026-11-30
 
 ### [2026-11-30 13:48:00] fix: 调整文件粘贴优先级为优先写入页面 `<input type="file">`，避免被 #editArea 空 drop.preventDefault 拦截
