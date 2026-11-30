@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2.2.6 — 2026-11-30
+
+### [2026-11-30 13:12:00] fix: 更换全新 AppUserModelId（com.local.techchat）彻底绕过 Windows 11 任务栏旧 ID 图标缓存
+
+- 变更：
+  1. **更换全新 `AppUserModelId`**：将 `src/main/config.js` 的 `APP_ID` 与 `package.json` 的 `build.appId` 切换为全新 `com.local.techchat`（保留 `name: "clink-wechat"` 确保 `%APPDATA%\clink-wechat` 本地数据与 DPAPI 加密账号无缝保留），使 Windows 11 任务栏彻底抛弃旧 ID `com.local.clinkwechat` 的损坏图标缓存并重新建立索引；
+  2. **兼容迁移旧 ID 快捷方式并直接使用 EXE 内嵌图标**：`src/main/shortcut.js` 通过 `LEGACY_APP_IDS` 识别并更新旧 `com.local.clinkwechat` 快捷方式为 `com.local.techchat`，且对已打包的 `技术chat.exe` 直接复用其内嵌图标，不再将公共桌面/开始菜单快捷方式指向 `%APPDATA%` 私有路径；`src/main/window-icon.js` 同步将 `setAppDetails.appIconPath` 指向 `技术chat.exe`。
+- 文件：`src/main/config.js`、`src/main/shortcut.js`、`src/main/window-icon.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、全量安装包与签名热补丁构建验签。
+
+---
+
 ## 2.2.5 — 2026-11-30
 
 ### [2026-11-30 12:26:00] feat: 新增全链路任务栏图标 Win32 诊断日志与一键定位入口，并优化 Windows DPI 图标加载

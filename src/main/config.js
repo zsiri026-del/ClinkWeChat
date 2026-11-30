@@ -8,7 +8,8 @@ const TARGET_URL =
   process.env.CLINK_URL || 'https://agent-bj.clink.cn/sunrizetech/index/livechat/online';
 const TRUSTED_HOSTS = ['clink.cn'];
 const PARTITION = 'persist:clink';
-const APP_ID = 'com.local.clinkwechat';
+const APP_ID = 'com.local.techchat';
+const LEGACY_APP_IDS = ['com.local.clinkwechat'];
 const APP_DISPLAY_NAME = '技术chat';
 const UPDATE_MANIFEST_URL =
   process.env.CLINK_UPDATE_URL ||
@@ -63,6 +64,7 @@ module.exports = {
   TRUSTED_HOSTS,
   PARTITION,
   APP_ID,
+  LEGACY_APP_IDS,
   APP_DISPLAY_NAME,
   UPDATE_MANIFEST_URL,
   RAIL_W,

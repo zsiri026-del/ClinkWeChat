@@ -3,7 +3,7 @@
 const { app, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { ROOT, APP_ID, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
+const { ROOT, APP_ID, LEGACY_APP_IDS, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
 const {
   resolveExecutablePath,
   syncStableIcoPath,
@@ -75,7 +75,12 @@ function getShortcutCandidateDirs() {
 
 function isOwnedShortcut(details) {
   if (!details || typeof details !== 'object') return false;
-  if (details.appUserModelId && details.appUserModelId === APP_ID) return true;
+  if (
+    details.appUserModelId &&
+    (details.appUserModelId === APP_ID || LEGACY_APP_IDS.includes(details.appUserModelId))
+  ) {
+    return true;
+  }
   const target = String(details.target || '').trim();
   const args = String(details.args || '').toLowerCase();
   if (!target) return false;
@@ -97,7 +102,11 @@ function isOwnedShortcut(details) {
   return false;
 }
 
-function resolveShortcutIcon() {
+function resolveShortcutIcon(targetPath = '') {
+  const exe = targetPath || resolveExecutablePath();
+  if (exe && path.basename(exe).toLowerCase() === '技术chat.exe' && fs.existsSync(exe)) {
+    return exe;
+  }
   return syncStableIcoPath() || assetPath('icon-v2.ico');
 }
 
@@ -113,7 +122,7 @@ function buildShortcutOptions(info, iconPath) {
     cwd,
     args: infoTarget && info && typeof info.args === 'string' ? info.args : app && app.isPackaged ? '' : `"${ROOT}"`,
     description: `${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
-    icon: iconPath,
+    icon: resolveShortcutIcon(target) || iconPath,
     iconIndex: 0,
     appUserModelId: APP_ID,
   };
@@ -210,16 +219,17 @@ function migrateLegacyDesktopShortcut() {
       }
     }
 
-    // Refresh existing 技术chat.lnk icon & AppUserModelId so redesigned icons apply immediately
+    // Refresh existing 技术chat.lnk icon & AppUserModelId so redesigned icons & new AppId apply immediately
     if (fs.existsSync(newLnk)) {
       try {
         const cur = shell.readShortcutLink(newLnk);
         if (isOwnedShortcut(cur)) {
-          const needIcon = iconPath && !sameFilePath(cur.icon, iconPath);
+          const desiredIcon = resolveShortcutIcon(cur.target) || iconPath;
+          const needIcon = desiredIcon && !sameFilePath(cur.icon, desiredIcon);
           const needAppId = cur.appUserModelId !== APP_ID;
           if (needIcon || needAppId) {
             const updated = shell.writeShortcutLink(newLnk, 'update', {
-              icon: iconPath,
+              icon: desiredIcon,
               iconIndex: 0,
               appUserModelId: APP_ID,
               description: `${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
@@ -227,7 +237,14 @@ function migrateLegacyDesktopShortcut() {
             if (updated) {
               changed = true;
               dbg(`shortcut-icon-refreshed:${kind}`);
-              logIconEvent('shortcut-icon-refreshed', { kind, file: newLnk, oldIcon: cur.icon, newIcon: iconPath });
+              logIconEvent('shortcut-icon-refreshed', {
+                kind,
+                file: newLnk,
+                oldIcon: cur.icon,
+                newIcon: desiredIcon,
+                oldAppId: cur.appUserModelId || '',
+                newAppId: APP_ID,
+              });
             }
           }
         }

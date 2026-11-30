@@ -205,13 +205,18 @@ function applyWindowIcon(win, reason = 'manual') {
 
   let appDetailsOk = false;
   let relaunchCmd = '';
+  let detailsIconPath = iconPath;
   if (process.platform === 'win32' && typeof win.setAppDetails === 'function') {
-    if (iconPath) {
+    const exe = resolveExecutablePath();
+    if (app && app.isPackaged && exe && path.basename(exe).toLowerCase() === '技术chat.exe' && fs.existsSync(exe)) {
+      detailsIconPath = exe;
+    }
+    if (detailsIconPath) {
       relaunchCmd = resolveRelaunchCommand();
       try {
         win.setAppDetails({
           appId: APP_ID,
-          appIconPath: iconPath,
+          appIconPath: detailsIconPath,
           appIconIndex: 0,
           relaunchCommand: relaunchCmd,
           relaunchDisplayName: APP_DISPLAY_NAME,
@@ -220,11 +225,11 @@ function applyWindowIcon(win, reason = 'manual') {
         appDetailsOk = true;
       } catch (err) {
         dbg('set-app-details-err:' + err);
-        logIconEvent('set-app-details-err', { reason, iconPath, err: String((err && err.message) || err) });
+        logIconEvent('set-app-details-err', { reason, iconPath: detailsIconPath, err: String((err && err.message) || err) });
       }
     }
   }
-  logIconEvent('apply-window-icon', { reason, applied, method, iconPath, appDetailsOk, relaunchCmd });
+  logIconEvent('apply-window-icon', { reason, applied, method, iconPath, detailsIconPath, appId: APP_ID, appDetailsOk, relaunchCmd });
   return applied;
 }
 

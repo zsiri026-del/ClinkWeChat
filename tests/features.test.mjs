@@ -42,7 +42,11 @@ test('assets/icon-v2.ico contains Windows-standard BMP DIB small frames and 256p
 
 test('app branding & shortcut migration use 技术chat across desktop, public desktop, start menu, and UI while preserving clink-wechat userData', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const cfg = require('../src/main/config.js');
   assert.equal(pkg.name, 'clink-wechat');
+  assert.equal(pkg.build.appId, 'com.local.techchat');
+  assert.equal(cfg.APP_ID, 'com.local.techchat');
+  assert.equal(cfg.LEGACY_APP_IDS.includes('com.local.clinkwechat'), true);
   assert.equal(pkg.build.productName, '技术chat');
   assert.equal(pkg.build.nsis.shortcutName, '技术chat');
 
