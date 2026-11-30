@@ -33,17 +33,6 @@ contextBridge.exposeInMainWorld('__cwOnPasteFiles', (cb) => {
   }
 });
 
-contextBridge.exposeInMainWorld('__cwPasteDiag', (tag, data) => {
-  try {
-    ipcRenderer.send('site:paste-diag', {
-      tag: String(tag || 'hook').slice(0, 64),
-      data,
-    });
-  } catch {
-    /* ignore */
-  }
-});
-
 contextBridge.exposeInMainWorld('__cwRememberLogin', (payload) => {
   try {
     if (!payload || !payload.password || !payload.account) return;

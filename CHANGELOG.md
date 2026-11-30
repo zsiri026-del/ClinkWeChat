@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2.3.0 — 2026-11-30
+
+### [2026-11-30 16:25:00] release: 定版 v2.3.0 正式版，移除任务栏图标与粘贴链路两个临时调试日志模块
+
+- 变更：
+  1. **移除图标调试日志（`icon-diag`）**：删除 `src/main/icon-diag.js`，移除启动自动采集快照、托盘与设置菜单「查看图标诊断日志」入口及相关 IPC/事件埋点，完整保留 Windows 多尺寸 DPI 图标加载、`com.local.techchat` AppUserModelId 与快捷方式图标迁移能力；
+  2. **移除粘贴调试日志（`paste-diag`）**：删除 `src/main/paste-diag.js`，移除 `Ctrl+V` 剪贴板快照观测、`site:paste-diag`/`__cwPasteDiag` 通道、页面 DOM 审计埋点、托盘与设置菜单「查看粘贴诊断日志」入口，完整保留非图片文件捕获阶段接管、内存固化、200MB 大文件支持与 `#tinetFileLoader` 静默 `click` 预热防 OSS 405 修复；
+  3. **定版 v2.3.0 并发布全量包与热更新包**：同步发布 Windows 安装版（`KefuOnline-2.3.0-Setup-x64.exe`）、便携版（`KefuOnline-2.3.0-Portable-x64.exe`）及 Ed25519 签名热更新补丁（`hot-patch-2.3.0.json.gz`）。
+- 文件：`package.json`、`src/index.html`、`src/preload.js`、`src/site-preload.js`、`src/renderer/settings.js`、`src/inject/paste-files-hook.js`、`src/main/window-icon.js`、`src/main/window.js`、`src/main/shortcut.js`、`src/main/clipboard-files.js`、`src/main/view-events.js`、`src/main/ipc.js`、`src/main/tray-menu.js`、`CHANGELOG.md`（删除 `src/main/icon-diag.js`、`src/main/paste-diag.js`）
+- 验证：`npm run check`、`npm test`、全量安装包（Setup + Portable）构建及 Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.11 — 2026-11-30
 
 ### [2026-11-30 15:56:00] fix: 粘贴写入文件上传框前静默触发按钮 click 预热 upload-url，彻底修复 OSS 405 偶发上传失败

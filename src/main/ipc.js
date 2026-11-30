@@ -12,9 +12,6 @@ const { getMemoryStats, optimizeMemory } = require('./memory');
 const { getUpdateState, checkForUpdates, applyDownloadedUpdate } = require('./updater');
 const { readPkgVersion } = require('./semver');
 const { confirmBootSuccess } = require('./boot-meta');
-const { syncStableIcoPath } = require('./window-icon');
-const { openIconDiagLog } = require('./icon-diag');
-const { logPasteEvent, openPasteDiagLog } = require('./paste-diag');
 const { registerWindowIpc } = require('./ipc-window');
 const { registerAccountIpc, clearPendingCapture } = require('./ipc-accounts');
 
@@ -91,8 +88,6 @@ function registerIpc(createWinFn) {
   ipcMain.handle('app:update-state', (e) => (isShellSender(e) ? getUpdateState() : null));
   ipcMain.handle('app:update-check', (e) => (isShellSender(e) ? checkForUpdates(true) : null));
   ipcMain.handle('app:update-apply', (e) => (isShellSender(e) ? applyDownloadedUpdate() : false));
-  ipcMain.handle('app:open-icon-diag', (e) => (isShellSender(e) ? openIconDiagLog(ctx.win, syncStableIcoPath()) : null));
-  ipcMain.handle('app:open-paste-diag', (e) => (isShellSender(e) ? openPasteDiagLog() : null));
   ipcMain.handle('settings:get', (e) => (isShellSender(e) ? getSettings() : null));
 
   ipcMain.handle('settings:set', (e, patch) => {
@@ -114,12 +109,6 @@ function registerIpc(createWinFn) {
     if (!isTrustedSiteFrame(e)) return;
     dbg('ipc-activity:' + reason);
     notifyNewMessage(String(reason || 'unknown'));
-  });
-
-  ipcMain.on('site:paste-diag', (e, payload) => {
-    if (!isTrustedSiteFrame(e)) return;
-    if (!payload || typeof payload !== 'object') return;
-    logPasteEvent(`page:${String(payload.tag || 'hook')}`, payload.data);
   });
 }
 

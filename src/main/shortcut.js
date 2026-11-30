@@ -9,7 +9,6 @@ const {
   syncStableIcoPath,
   notifyShellIconChanged,
 } = require('./window-icon');
-const { logIconEvent } = require('./icon-diag');
 
 const SHORTCUT_NAME = '技术chat';
 const LEGACY_SHORTCUT_NAMES = ['客服在线平台', 'ClinkWeChat'];
@@ -210,11 +209,9 @@ function migrateLegacyDesktopShortcut() {
           fs.rmSync(oldLnk, { force: true });
           changed = true;
           dbg(`shortcut-migrated:${kind}:${oldName}->${SHORTCUT_NAME}`);
-          logIconEvent('shortcut-migrated', { kind, from: oldLnk, to: newLnk, iconPath });
-        } catch (rmErr) {
+        } catch {
           /* e.g. public desktop without elevation; keep new shortcut */
           changed = true;
-          logIconEvent('shortcut-remove-old-err', { kind, oldLnk, err: String((rmErr && rmErr.message) || rmErr) });
         }
       }
     }
@@ -237,24 +234,15 @@ function migrateLegacyDesktopShortcut() {
             if (updated) {
               changed = true;
               dbg(`shortcut-icon-refreshed:${kind}`);
-              logIconEvent('shortcut-icon-refreshed', {
-                kind,
-                file: newLnk,
-                oldIcon: cur.icon,
-                newIcon: desiredIcon,
-                oldAppId: cur.appUserModelId || '',
-                newAppId: APP_ID,
-              });
             }
           }
         }
-      } catch (updErr) {
-        logIconEvent('shortcut-refresh-err', { kind, file: newLnk, err: String((updErr && updErr.message) || updErr) });
+      } catch {
+        /* ignore */
       }
     }
   }
 
-  logIconEvent('shortcut-migrate-done', { changed, iconPath });
   if (changed) notifyShellIconChanged();
   return changed;
 }

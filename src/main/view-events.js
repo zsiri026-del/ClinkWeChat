@@ -7,8 +7,6 @@ const { checkTitleUnread } = require('./attention');
 const { scheduleAutoFill, cancelAutoFill } = require('./autofill');
 const { scheduleCookieCheck } = require('./cookies');
 const { showContextMenu } = require('./context-menu');
-const { inspectClipboardSnapshot } = require('./clipboard-files');
-const { logPasteEvent } = require('./paste-diag');
 
 function bindViewEvents(view, injectHookFn) {
   const wc = view.webContents;
@@ -85,21 +83,6 @@ function bindViewEvents(view, injectHookFn) {
 
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    // Observe Ctrl+V clipboard metadata asynchronously WITHOUT ever calling event.preventDefault().
-    if (
-      input.control &&
-      !input.alt &&
-      !input.meta &&
-      !input.shift &&
-      !input.isAutoRepeat &&
-      (input.key.toLowerCase() === 'v' || input.code === 'KeyV') &&
-      isTrusted(wc.getURL())
-    ) {
-      const curUrl = wc.getURL();
-      inspectClipboardSnapshot()
-        .then((snap) => logPasteEvent('main-ctrl-v', { url: curUrl, ...snap }))
-        .catch(() => {});
-    }
     if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) {
       wc.reload();
       event.preventDefault();

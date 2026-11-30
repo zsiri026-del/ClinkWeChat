@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { isTrusted, dbg } = require('./config');
-const { logPasteEvent } = require('./paste-diag');
 
 const MAX_FILES_PER_PASTE = 10;
 const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024;
@@ -246,29 +245,6 @@ function collectValidFiles(rawPaths, limits = {}) {
   return { files, skipped };
 }
 
-async function inspectClipboardSnapshot() {
-  const snap = { itemTypes: [], hasUriList: false, hasText: false, hasPng: false, paths: [] };
-  try {
-    if (typeof clipboard.has === 'function') {
-      snap.hasUriList = Boolean(await Promise.resolve(clipboard.has('text/uri-list')));
-      snap.hasText = Boolean(await Promise.resolve(clipboard.has('text/plain')));
-      snap.hasPng = Boolean(await Promise.resolve(clipboard.has('image/png')));
-    }
-    if (typeof clipboard.read === 'function') {
-      const items = await clipboard.read();
-      if (Array.isArray(items)) {
-        snap.itemTypes = items.map((it) => (Array.isArray(it && it.types) ? it.types : []));
-      }
-    }
-    if (snap.hasUriList) {
-      snap.paths = await readClipboardFilePaths();
-    }
-  } catch (err) {
-    snap.error = String((err && err.message) || err);
-  }
-  return snap;
-}
-
 async function pasteClipboardFilesToView(wc) {
   if (pastingInFlight) return { ok: false, reason: 'busy' };
   if (!wc || wc.isDestroyed()) return { ok: false, reason: 'destroyed' };
@@ -277,7 +253,6 @@ async function pasteClipboardFilesToView(wc) {
   pastingInFlight = true;
   try {
     const rawPaths = await readClipboardFilePaths();
-    logPasteEvent('main-menu-paste', { url: wc.getURL(), rawPaths });
     if (!rawPaths.length) return { ok: false, reason: 'empty' };
 
     const { files, skipped } = collectValidFiles(rawPaths);
@@ -287,12 +262,6 @@ async function pasteClipboardFilesToView(wc) {
     } else if (skipped.length) {
       notice = `已跳过 ${skipped.length} 项（${skipped[0].reason}）`;
     }
-
-    logPasteEvent('main-menu-send', {
-      files: files.map((f) => ({ name: f.name, type: f.type, bytes: f.data ? f.data.length : 0 })),
-      skipped,
-      notice,
-    });
 
     if (!wc.isDestroyed()) {
       wc.send('site:paste-files', { files, notice });
@@ -314,7 +283,6 @@ module.exports = {
   parseUriList,
   hasClipboardFiles,
   readClipboardFilePaths,
-  inspectClipboardSnapshot,
   collectValidFiles,
   pasteClipboardFilesToView,
 };
