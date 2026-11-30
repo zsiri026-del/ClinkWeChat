@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2.2.7 — 2026-11-30
+
+### [2026-11-30 13:33:00] feat: 新增文件粘贴全链路诊断日志（捕获 exe/Word 等文件无法粘贴的完整现场）
+
+- 变更：
+  1. **新增粘贴诊断日志模块**（`src/main/paste-diag.js`）：自动滚动记录至 `%APPDATA%\clink-wechat\paste-diag.log`（上限 200KB，绝不记录文本内容与密码），设置弹窗与托盘菜单均新增「查看粘贴诊断日志」一键定位文件；
+  2. **主进程只观察不拦截**：`src/main/view-events.js` 与 `src/main/clipboard-files.js` 在 `Ctrl+V` 与右键「粘贴文件」时异步记录剪贴板原始 `itemTypes` 与解析出的本地文件路径，绝不阻止原生粘贴；
+  3. **页面全链路埋点**：`src/inject/paste-files-hook.js` 通过受信任帧单向通道 `site:paste-diag` 记录 `paste` 捕获/冒泡阶段 `clipboardData.types/items/files`、站点是否提前调用 `defaultPrevented`、页面及 iframe 内所有 `<input type="file">` 的 `accept`/位置/评分/跳过原因，以及聊天工具栏文件/图片按钮特征。
+- 文件：`src/main/paste-diag.js`、`src/main/clipboard-files.js`、`src/main/view-events.js`、`src/inject/paste-files-hook.js`、`src/site-preload.js`、`src/main/ipc.js`、`src/preload.js`、`src/main/tray-menu.js`、`src/index.html`、`src/renderer/settings.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.6 — 2026-11-30
 
 ### [2026-11-30 13:12:00] fix: 更换全新 AppUserModelId（com.local.techchat）彻底绕过 Windows 11 任务栏旧 ID 图标缓存

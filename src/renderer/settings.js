@@ -73,6 +73,13 @@
         if (r && r.logPath) Shell.flashToast('诊断日志已定位：' + r.logPath, 9000);
       } catch {}
     });
+    bind('miPasteDiag', async () => {
+      closePopup();
+      try {
+        const r = await window.app.openPasteDiag();
+        if (r && r.logPath) Shell.flashToast('粘贴日志已定位：' + r.logPath, 9000);
+      } catch {}
+    });
     bind('miDevtools', () => { closePopup(); window.app.devtools(); });
     bind('miRestart', () => { closePopup(); window.app.window('restart'); });
     bind('miQuit', () => { closePopup(); window.app.window('quit'); });

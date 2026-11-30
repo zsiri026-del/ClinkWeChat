@@ -212,8 +212,8 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   const fakeDoc = {
     activeElement: null,
     body: { appendChild: () => {} },
-    addEventListener: (type, fn) => {
-      if (type === 'paste') pasteListeners.push(fn);
+    addEventListener: (type, fn, capture) => {
+      if (type === 'paste' && !capture) pasteListeners.push(fn);
     },
     createElement: () => ({
       setAttribute: () => {},

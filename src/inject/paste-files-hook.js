@@ -1,5 +1,10 @@
 (function () {
-  if (window.__cwPasteFilesHooked) return 'already-hooked';
+  if (window.__cwPasteFilesHooked) {
+    if (typeof window.__cwRebindPasteDocs === 'function') {
+      try { window.__cwRebindPasteDocs(); } catch (e) {}
+    }
+    return 'already-hooked';
+  }
   window.__cwPasteFilesHooked = true;
 
   var MAX_FILES = 10;
@@ -7,6 +12,26 @@
   var MAX_TOTAL_BYTES = 100 * 1024 * 1024;
   var toastEl = null;
   var toastTimer = null;
+
+  function diag(tag, data) {
+    try {
+      if (typeof window.__cwPasteDiag === 'function') {
+        window.__cwPasteDiag(tag, data);
+      }
+    } catch (e) {}
+  }
+
+  function descEl(el) {
+    if (!el || el.nodeType !== 1) return null;
+    var cls = typeof el.className === 'string' ? el.className.trim().slice(0, 80) : '';
+    return {
+      tag: el.tagName || '',
+      id: el.id || '',
+      cls: cls,
+      editable: Boolean(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'),
+      title: (el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label'))) || '',
+    };
+  }
 
   function showToast(msg, isError) {
     if (!msg) return;
@@ -56,17 +81,24 @@
     return false;
   }
 
-  function collectDocs() {
+  function collectDocsInfo() {
     var docs = [document];
+    var crossOrigin = [];
     try {
       var frames = document.querySelectorAll('iframe');
       for (var i = 0; i < frames.length; i++) {
         try {
           if (frames[i].contentDocument) docs.push(frames[i].contentDocument);
-        } catch (e) {}
+        } catch (e) {
+          crossOrigin.push(String(frames[i].src || '(no-src)').slice(0, 140));
+        }
       }
     } catch (e) {}
-    return docs;
+    return { docs: docs, crossOrigin: crossOrigin };
+  }
+
+  function collectDocs() {
+    return collectDocsInfo().docs;
   }
 
   function isImageFile(file) {
@@ -160,9 +192,36 @@
     return false;
   }
 
-  function findBestFileInput(files) {
+  function collectToolbarHints(docs) {
+    var hints = [];
+    var kw = /file|upload|attach|folder|img|image|文件|附件|上传|图片/i;
+    for (var d = 0; d < docs.length && hints.length < 20; d++) {
+      try {
+        var nodes = docs[d].querySelectorAll('button, [role="button"], label, i, span, a');
+        for (var i = 0; i < nodes.length && hints.length < 20; i++) {
+          var el = nodes[i];
+          if (isElementHidden(el)) continue;
+          var cls = typeof el.className === 'string' ? el.className : '';
+          var title = (el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label'))) || '';
+          var combined = title + ' ' + cls;
+          if (!kw.test(combined)) continue;
+          hints.push({
+            docIdx: d,
+            tag: el.tagName,
+            id: el.id || '',
+            cls: cls.trim().slice(0, 70),
+            title: title.slice(0, 40),
+          });
+        }
+      } catch (e) {}
+    }
+    return hints;
+  }
+
+  function findBestFileInput(files, auditOut) {
     var allImages = files.every(isImageFile);
-    var docs = collectDocs();
+    var info = collectDocsInfo();
+    var docs = info.docs;
     var best = null;
     var bestScore = -1e9;
 
@@ -173,10 +232,36 @@
 
       for (var i = 0; i < inputs.length; i++) {
         var input = inputs[i];
-        if (input.disabled) continue;
         var accept = input.getAttribute('accept') || '';
+        var vis = containerIsVisible(input);
+        var dist = editable ? domDistance(input, editable) : 99;
+        var entry = auditOut
+          ? {
+              docIdx: d,
+              id: input.id || '',
+              name: input.name || '',
+              cls: typeof input.className === 'string' ? input.className.slice(0, 60) : '',
+              accept: accept.slice(0, 180),
+              multiple: Boolean(input.multiple),
+              disabled: Boolean(input.disabled),
+              vis: vis,
+              dist: dist,
+              parentCls: input.parentElement && typeof input.parentElement.className === 'string'
+                ? input.parentElement.className.slice(0, 60)
+                : '',
+              status: '',
+              score: null,
+            }
+          : null;
 
-        if (!allImages && isImageOnlyAccept(accept)) continue;
+        if (input.disabled) {
+          if (entry) { entry.status = 'skip:disabled'; auditOut.push(entry); }
+          continue;
+        }
+        if (!allImages && isImageOnlyAccept(accept)) {
+          if (entry) { entry.status = 'skip:image-only'; auditOut.push(entry); }
+          continue;
+        }
 
         var matchedFiles = [];
         var specificCount = 0;
@@ -187,10 +272,13 @@
             if (m.specific) specificCount++;
           }
         }
-        if (!matchedFiles.length) continue;
+        if (!matchedFiles.length) {
+          if (entry) { entry.status = 'skip:accept-mismatch'; auditOut.push(entry); }
+          continue;
+        }
 
         var score = 0;
-        if (containerIsVisible(input)) score += 60;
+        if (vis) score += 60;
         if (matchedFiles.length === files.length) score += 25;
 
         if (allImages) {
@@ -203,9 +291,8 @@
           else score += 10;
         }
 
-        if (editable) {
-          var dist = domDistance(input, editable);
-          if (dist < 20) score += Math.max(0, 45 - dist * 3);
+        if (editable && dist < 20) {
+          score += Math.max(0, 45 - dist * 3);
         }
 
         var hint = (
@@ -219,9 +306,16 @@
         if (/avatar|headimg|portrait|logo|import|template|excel-import/.test(hint)) score -= 80;
         if (/chat|msg|message|send|attach|file|upload|editor|toolbar/.test(hint)) score += 15;
 
+        if (entry) {
+          entry.status = 'candidate';
+          entry.score = score;
+          entry.matchedCount = matchedFiles.length;
+          auditOut.push(entry);
+        }
+
         if (score > bestScore) {
           bestScore = score;
-          best = { input: input, files: matchedFiles, doc: doc };
+          best = { input: input, files: matchedFiles, doc: doc, score: score, accept: accept };
         }
       }
     }
@@ -234,8 +328,17 @@
       for (var i = 0; i < batch.length; i++) dt.items.add(batch[i]);
       try { input.value = ''; } catch (e) {}
       input.files = dt.files;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      var assignedCount = input.files ? input.files.length : -1;
+      var inRes = input.dispatchEvent(new Event('input', { bubbles: true }));
+      var chRes = input.dispatchEvent(new Event('change', { bubbles: true }));
+      diag('assign-batch', {
+        inputId: input.id || '',
+        inputAccept: (input.getAttribute && input.getAttribute('accept')) || '',
+        batchNames: batch.map(function (f) { return f.name; }),
+        assignedCount: assignedCount,
+        inputEv: inRes,
+        changeEv: chRes,
+      });
     }
 
     if (files.length <= 1 || input.multiple) {
@@ -247,7 +350,9 @@
     for (var idx = 1; idx < files.length; idx++) {
       (function (file, delay) {
         setTimeout(function () {
-          try { pushBatch([file]); } catch (e) {}
+          try { pushBatch([file]); } catch (e) {
+            diag('assign-batch-err', String(e));
+          }
         }, delay);
       })(files[idx], idx * 240);
     }
@@ -263,6 +368,7 @@
       for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
 
       var handled = false;
+      var pastePrevented = false;
       if (allowSyntheticPaste) {
         try {
           var pasteEv = new ClipboardEvent('paste', {
@@ -271,26 +377,51 @@
             clipboardData: dt,
           });
           target.dispatchEvent(pasteEv);
-          handled = pasteEv.defaultPrevented;
+          pastePrevented = Boolean(pasteEv.defaultPrevented);
+          handled = pastePrevented;
         } catch (e) {}
       }
 
+      var dropPrevented = false;
       if (!handled) {
         try {
           target.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
           target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
           var dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
           target.dispatchEvent(dropEv);
+          dropPrevented = Boolean(dropEv.defaultPrevented);
           handled = true;
         } catch (e) {}
       }
+      diag('fallback-dispatch', {
+        docIdx: d,
+        target: descEl(target),
+        allowSyntheticPaste: Boolean(allowSyntheticPaste),
+        pastePrevented: pastePrevented,
+        dropPrevented: dropPrevented,
+        fileNames: files.map(function (f) { return f.name; }),
+      });
       if (handled) return true;
     }
     return false;
   }
 
-  function deliverFiles(files, notice, allowSyntheticPaste) {
-    var match = findBestFileInput(files);
+  function deliverFiles(files, notice, allowSyntheticPaste, triggerSource) {
+    var audit = [];
+    var docsInfo = collectDocsInfo();
+    var match = findBestFileInput(files, audit);
+    diag('inputs-census', {
+      source: triggerSource || 'unknown',
+      docsCount: docsInfo.docs.length,
+      crossOriginIframes: docsInfo.crossOrigin,
+      files: files.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
+      inputs: audit,
+      matched: match
+        ? { id: match.input.id || '', accept: match.accept || '', score: match.score, matchedCount: match.files.length }
+        : null,
+      toolbarHints: match ? [] : collectToolbarHints(docsInfo.docs),
+    });
+
     if (match) {
       assignFilesToInput(match.input, match.files);
       var label = match.files.length === 1
@@ -315,6 +446,7 @@
 
   function filterNativeFiles(clipboardData) {
     var raw = [];
+    var dirCount = 0;
     if (clipboardData.items && clipboardData.items.length) {
       for (var i = 0; i < clipboardData.items.length; i++) {
         var it = clipboardData.items[i];
@@ -322,7 +454,10 @@
         try {
           if (typeof it.webkitGetAsEntry === 'function') {
             var entry = it.webkitGetAsEntry();
-            if (entry && entry.isDirectory) continue;
+            if (entry && entry.isDirectory) {
+              dirCount++;
+              continue;
+            }
           }
         } catch (e) {}
         var f = typeof it.getAsFile === 'function' ? it.getAsFile() : null;
@@ -356,21 +491,93 @@
       total += size;
       valid.push(file);
     }
-    return { valid: valid, skippedReason: skippedReason, rawCount: raw.length };
+    return { valid: valid, skippedReason: skippedReason, rawCount: raw.length, dirCount: dirCount };
+  }
+
+  function snapshotClipboardData(cd) {
+    var types = [];
+    var items = [];
+    var files = [];
+    var textLen = 0;
+    try {
+      if (cd.types) {
+        for (var t = 0; t < cd.types.length; t++) types.push(String(cd.types[t]));
+      }
+      if (cd.items) {
+        for (var i = 0; i < cd.items.length; i++) {
+          var it = cd.items[i];
+          var f = it && it.kind === 'file' && typeof it.getAsFile === 'function' ? it.getAsFile() : null;
+          items.push({
+            kind: it ? it.kind : '',
+            type: it ? it.type : '',
+            file: f ? { name: f.name, size: Number(f.size || 0), type: f.type } : null,
+          });
+        }
+      }
+      if (cd.files) {
+        for (var j = 0; j < cd.files.length; j++) {
+          var fl = cd.files[j];
+          files.push({ name: fl.name, size: Number(fl.size || 0), type: fl.type });
+        }
+      }
+      if (typeof cd.getData === 'function') {
+        textLen = String(cd.getData('text/plain') || '').length;
+      }
+    } catch (e) {}
+    return { types: types, items: items, files: files, textLen: textLen };
+  }
+
+  function onNativePasteCapture(e) {
+    if (!e || !e.clipboardData) return;
+    var docsInfo = collectDocsInfo();
+    diag('paste-capture', {
+      target: descEl(e.target),
+      active: descEl(document.activeElement),
+      docsCount: docsInfo.docs.length,
+      crossOriginIframes: docsInfo.crossOrigin,
+      cd: snapshotClipboardData(e.clipboardData),
+    });
   }
 
   function onNativePaste(e) {
-    if (!e || e.defaultPrevented) return;
-    if (hasVisiblePasswordInput(document)) return;
+    if (!e) return;
     var cd = e.clipboardData;
+    var res = cd ? filterNativeFiles(cd) : { valid: [], skippedReason: '', rawCount: 0, dirCount: 0 };
+    var hasPwd = hasVisiblePasswordInput(document);
+    var allImages = res.valid.length > 0 && res.valid.every(isImageFile);
+
+    diag('paste-bubble', {
+      defaultPrevented: Boolean(e.defaultPrevented),
+      hasPwd: hasPwd,
+      rawCount: res.rawCount,
+      validCount: res.valid.length,
+      dirCount: res.dirCount,
+      allImages: allImages,
+      skippedReason: res.skippedReason,
+      files: res.valid.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
+    });
+
+    // Even if site called preventDefault() on a non-image file, still log DOM inputs census so we see why!
+    if (e.defaultPrevented) {
+      if (res.valid.length > 0 && !allImages) {
+        var auditPrev = [];
+        findBestFileInput(res.valid, auditPrev);
+        diag('site-prevented-non-image', {
+          files: res.valid.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
+          inputs: auditPrev,
+          toolbarHints: collectToolbarHints(collectDocs()),
+        });
+      }
+      return;
+    }
+    if (hasPwd) return;
     if (!cd) return;
 
-    var res = filterNativeFiles(cd);
     // Pure text / HTML paste: leave 100% untouched for native browser paste.
     if (!res.rawCount) return;
 
     // Pure image / screenshot paste: leave untouched for the site's native image paste handler.
-    if (res.valid.length && res.valid.every(isImageFile)) return;
+    if (allImages) return;
 
     if (!res.valid.length) {
       if (res.skippedReason) {
@@ -380,7 +587,7 @@
       return;
     }
 
-    if (deliverFiles(res.valid, res.skippedReason, false)) {
+    if (deliverFiles(res.valid, res.skippedReason, false, 'native-paste')) {
       e.preventDefault();
     }
   }
@@ -389,8 +596,16 @@
     if (!doc || typeof doc.addEventListener !== 'function') return;
     if (doc.__cwPasteListenerBound) return;
     doc.__cwPasteListenerBound = true;
+    doc.addEventListener('paste', onNativePasteCapture, true);
     doc.addEventListener('paste', onNativePaste, false);
   }
+
+  function rebindAllDocs() {
+    var docs = collectDocs();
+    for (var i = 0; i < docs.length; i++) bindPasteListener(docs[i]);
+  }
+
+  window.__cwRebindPasteDocs = rebindAllDocs;
 
   function handlePasteFiles(payload) {
     if (!payload) return;
@@ -415,11 +630,10 @@
     }
     if (!files.length) return;
 
-    deliverFiles(files, payload.notice || '', true);
+    deliverFiles(files, payload.notice || '', true, 'context-menu-ipc');
   }
 
-  var docs = collectDocs();
-  for (var i = 0; i < docs.length; i++) bindPasteListener(docs[i]);
+  rebindAllDocs();
 
   if (typeof window.__cwOnPasteFiles === 'function') {
     window.__cwOnPasteFiles(handlePasteFiles);

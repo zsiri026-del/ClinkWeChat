@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('app', {
   memoryStats: () => ipcRenderer.invoke('app:memory-stats'),
   memoryOptimize: () => ipcRenderer.invoke('app:memory-optimize'),
   openIconDiag: () => ipcRenderer.invoke('app:open-icon-diag'),
+  openPasteDiag: () => ipcRenderer.invoke('app:open-paste-diag'),
   onStatus: (cb) => subscribe('site-status', cb),
   onTitle: (cb) => subscribe('site-title', cb),
   onState: (cb) => subscribe('app:state', cb),
