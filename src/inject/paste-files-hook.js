@@ -218,7 +218,7 @@
     return hints;
   }
 
-  function findBestFileInput(files, auditOut) {
+  function findBestFileInput(files, auditOut, relaxAccept) {
     var allImages = files.every(isImageFile);
     var info = collectDocsInfo();
     var docs = info.docs;
@@ -273,8 +273,12 @@
           }
         }
         if (!matchedFiles.length) {
-          if (entry) { entry.status = 'skip:accept-mismatch'; auditOut.push(entry); }
-          continue;
+          if (relaxAccept) {
+            matchedFiles = files.slice();
+          } else {
+            if (entry) { entry.status = 'skip:accept-mismatch'; auditOut.push(entry); }
+            continue;
+          }
         }
 
         var score = 0;
@@ -447,21 +451,17 @@
   }
 
   function deliverFiles(files, notice, allowSyntheticPaste, triggerSource, preferredTarget) {
-    // Strategy 1: If pasting onto an active chat area (e.g. #editArea), trigger the site's native drag-and-drop
-    // upload handler first — it honors the active chat tab and native upload UI for all file types.
-    if (preferredTarget && tryNativeDropOnTarget(files, preferredTarget)) {
-      var dropLabel = files.length === 1
-        ? '已粘贴文件：' + files[0].name
-        : '已粘贴 ' + files.length + ' 个文件';
-      if (notice) dropLabel += '（' + notice + '）';
-      showToast(dropLabel, false);
-      return true;
-    }
-
-    // Strategy 2: Match and populate the best <input type="file"> in the page / same-origin iframes.
+    // Strategy 1: Match and populate the best <input type="file"> in the page / same-origin iframes.
+    // (Must run BEFORE synthetic drop, because #editArea calls drop.preventDefault() without uploading.)
     var audit = [];
     var docsInfo = collectDocsInfo();
-    var match = findBestFileInput(files, audit);
+    var match = findBestFileInput(files, audit, false);
+    var relaxed = false;
+    if (!match) {
+      match = findBestFileInput(files, null, true);
+      relaxed = Boolean(match);
+    }
+
     diag('inputs-census', {
       source: triggerSource || 'unknown',
       docsCount: docsInfo.docs.length,
@@ -469,7 +469,7 @@
       files: files.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
       inputs: audit,
       matched: match
-        ? { id: match.input.id || '', accept: match.accept || '', score: match.score, matchedCount: match.files.length }
+        ? { id: match.input.id || '', accept: match.accept || '', score: match.score, matchedCount: match.files.length, relaxed: relaxed }
         : null,
       toolbarHints: match ? [] : collectToolbarHints(docsInfo.docs),
     });
@@ -481,6 +481,16 @@
         : '已粘贴 ' + match.files.length + ' 个文件';
       if (notice) label += '（' + notice + '）';
       showToast(label, false);
+      return true;
+    }
+
+    // Strategy 2: If no <input type="file"> exists in DOM, try native drag-and-drop on chat area.
+    if (preferredTarget && tryNativeDropOnTarget(files, preferredTarget)) {
+      var dropLabel = files.length === 1
+        ? '已粘贴文件：' + files[0].name
+        : '已粘贴 ' + files.length + ' 个文件';
+      if (notice) dropLabel += '（' + notice + '）';
+      showToast(dropLabel, false);
       return true;
     }
 
@@ -631,11 +641,21 @@
     }
   }
 
+  function onTrustedDropObserve(e) {
+    if (!e || !e.isTrusted || !e.dataTransfer) return;
+    var fl = e.dataTransfer.files;
+    if (!fl || !fl.length) return;
+    var names = [];
+    for (var i = 0; i < fl.length; i++) names.push(fl[i].name);
+    diag('real-os-drop', { target: descEl(e.target), names: names });
+  }
+
   function bindPasteListener(doc) {
     if (!doc || typeof doc.addEventListener !== 'function') return;
     if (doc.__cwPasteListenerBound) return;
     doc.__cwPasteListenerBound = true;
     doc.addEventListener('paste', onNativePasteCapture, true);
+    doc.addEventListener('drop', onTrustedDropObserve, true);
   }
 
   function rebindAllDocs() {

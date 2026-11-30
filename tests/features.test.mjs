@@ -335,8 +335,8 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   assert.equal(prevented, false);
   assert.equal(eventsLog.length, 0);
 
-  // 3) 非图片本地文件粘贴（捕获阶段，在站点 #editArea stopPropagation 前接管）：
-  // 3a) 若编辑区支持原生 drop，则优先触发 drop 并阻止冒泡，不重复写 input
+  // 3) 非图片本地文件粘贴（捕获阶段，优先写入文件上传 <input type="file">，避免被 #editArea 的空 drop.preventDefault 截胡）：
+  // 3a) 页面存在 file-upload <input type="file"> 时，即使 #editArea 拦截了 drop，仍优先写入 <input type="file">（支持宽松后缀如 .exe）
   eventsLog.length = 0;
   prevented = false;
   let stopped = false;
@@ -368,15 +368,19 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   });
   assert.equal(prevented, true);
   assert.equal(stopped, true);
-  assert.ok(dropReceived && dropReceived.type === 'drop');
-  assert.equal(eventsLog.length, 0);
+  assert.equal(dropReceived, null);
+  assert.equal(fileInput.files.length, 1);
+  assert.equal(fileInput.files[0].name, 'tool.exe');
+  assert.ok(eventsLog.some((e) => e.id === 'file-upload' && e.type === 'change'));
 
-  // 3b) 若目标不响应 drop，则自动回退到文件上传 <input type="file">
+  // 3b) 页面无 <input type="file"> 时，回退向 #editArea 派发原生 drop 事件
   eventsLog.length = 0;
   prevented = false;
   stopped = false;
+  fakeDoc.querySelectorAll = () => [];
   const nativePdf = { name: '手册.pdf', type: 'application/pdf', size: 2048 };
   onPaste({
+    target: editArea,
     defaultPrevented: false,
     preventDefault: () => { prevented = true; },
     stopPropagation: () => { stopped = true; },
@@ -387,7 +391,5 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   });
   assert.equal(prevented, true);
   assert.equal(stopped, true);
-  assert.equal(fileInput.files.length, 1);
-  assert.equal(fileInput.files[0].name, '手册.pdf');
-  assert.ok(eventsLog.some((e) => e.id === 'file-upload' && e.type === 'change'));
+  assert.ok(dropReceived && dropReceived.type === 'drop');
 });

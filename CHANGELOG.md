@@ -1,5 +1,19 @@
 # 变更记录
 
+## 2.2.9 — 2026-11-30
+
+### [2026-11-30 13:48:00] fix: 调整文件粘贴优先级为优先写入页面 `<input type="file">`，避免被 #editArea 空 drop.preventDefault 拦截
+
+- 根因（由 `v2.2.8` 实机日志 `native-drop-try` 定位）：
+  - `#editArea` 对合成 `drop` 调用了 `preventDefault()`（仅阻止浏览器导航，未执行文件上传），导致 `v2.2.8` 在 Strategy 1 提前返回、从未执行 `<input type="file">` 匹配写入。
+- 变更：
+  1. `src/inject/paste-files-hook.js` 将文件分发优先级调整为 **先匹配写入页面文件上传 `<input type="file">`**（支持严格 `accept` 优先 + 聊天区非图片专用框宽松回退，并完整记录 `inputs-census` 与 `assign-batch`），仅当页面无 `<input type="file">` 时才回退 `drop`；
+  2. 新增对真实鼠标拖拽（`e.isTrusted`）的只读观测日志 `real-os-drop`，记录站点真实拖拽上传命中的 DOM 元素。
+- 文件：`src/inject/paste-files-hook.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.8 — 2026-11-30
 
 ### [2026-11-30 13:39:00] fix: 修复 Word/exe/bat 等非图片文件 Ctrl+V 被站点 #editArea stopPropagation 吞掉无法粘贴的问题
