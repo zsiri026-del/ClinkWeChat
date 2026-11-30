@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { ROOT, APP_ID, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
 const { setTrackedTimeout, clearTrackedTimeout } = require('./state');
+const { logIconEvent, captureIconDiagSnapshot } = require('./icon-diag');
 
 let cachedIcon = null;
 let cachedStableIcoPath = '';
@@ -32,8 +33,6 @@ function buildMultiDpiWindowImage(basePngPath) {
   const src = nativeImage.createFromPath(basePngPath);
   if (!src || src.isEmpty()) return null;
 
-  // Build crisp per-DPI representations so Windows taskbar (100%/125%/150%/200%)
-  // receives exact-size HICON bitmaps instead of a single 256px bitmap.
   if (typeof nativeImage.createEmpty === 'function') {
     try {
       const multi = nativeImage.createEmpty();
@@ -56,6 +55,7 @@ function buildMultiDpiWindowImage(basePngPath) {
       if (!multi.isEmpty()) return multi;
     } catch (err) {
       dbg('multi-dpi-icon-err:' + err);
+      logIconEvent('multi-dpi-err', String((err && err.message) || err));
     }
   }
   return src;
@@ -74,6 +74,7 @@ function loadWindowIcon() {
     }
   } catch (err) {
     dbg('load-png-icon-err:' + err);
+    logIconEvent('load-png-err', String((err && err.message) || err));
   }
   try {
     const icoPath = syncStableIcoPath() || assetPath('icon-v2.ico');
@@ -86,7 +87,9 @@ function loadWindowIcon() {
     }
   } catch (err) {
     dbg('load-ico-icon-err:' + err);
+    logIconEvent('load-ico-err', String((err && err.message) || err));
   }
+  logIconEvent('load-icon-empty', 'both png and ico failed');
   return undefined;
 }
 
@@ -136,10 +139,12 @@ function syncStableIcoPath() {
         pruneStaleIcons(userData, fileName);
       }
       cachedStableIcoPath = stablePath;
+      logIconEvent('sync-stable-ico', { srcIco, stablePath, size: srcBuf.length, wrote: needWrite });
       return cachedStableIcoPath;
     }
   } catch (err) {
     dbg('stable-ico-sync-err:' + err);
+    logIconEvent('sync-stable-ico-err', String((err && err.message) || err));
   }
   if (srcIco && fs.existsSync(srcIco)) return srcIco;
   return app && app.isPackaged ? resolveExecutablePath() : '';
@@ -158,40 +163,68 @@ function notifyShellIconChanged() {
       { detached: true, stdio: 'ignore', windowsHide: true },
     );
     child.unref();
+    logIconEvent('shell-notify', 'dispatched SHCNE_ASSOCCHANGED');
   } catch (err) {
     dbg('shell-notify-err:' + err);
+    logIconEvent('shell-notify-err', String((err && err.message) || err));
   }
 }
 
-function applyWindowIcon(win) {
+function applyWindowIcon(win, reason = 'manual') {
   if (!win || win.isDestroyed()) return false;
   let applied = false;
-  const img = loadWindowIcon();
-  if (img && !img.isEmpty()) {
+  let method = 'none';
+  const iconPath = process.platform === 'win32' ? syncStableIcoPath() : '';
+
+  // On Windows, passing the multi-size .ico file path directly to win.setIcon()
+  // lets Electron load exact DPI-matched ICON_BIG (e.g. 40x40@125%) and ICON_SMALL (20x20@125%).
+  if (process.platform === 'win32' && iconPath && fs.existsSync(iconPath)) {
     try {
-      win.setIcon(img);
+      win.setIcon(iconPath);
       applied = true;
+      method = 'ico-path';
     } catch (err) {
-      dbg('set-icon-err:' + err);
+      dbg('set-icon-ico-err:' + err);
+      logIconEvent('set-icon-ico-err', { reason, iconPath, err: String((err && err.message) || err) });
     }
   }
+
+  if (!applied) {
+    const img = loadWindowIcon();
+    if (img && !img.isEmpty()) {
+      try {
+        win.setIcon(img);
+        applied = true;
+        method = 'native-image';
+      } catch (err) {
+        dbg('set-icon-err:' + err);
+        logIconEvent('set-icon-img-err', { reason, err: String((err && err.message) || err) });
+      }
+    }
+  }
+
+  let appDetailsOk = false;
+  let relaunchCmd = '';
   if (process.platform === 'win32' && typeof win.setAppDetails === 'function') {
-    const iconPath = syncStableIcoPath();
     if (iconPath) {
+      relaunchCmd = resolveRelaunchCommand();
       try {
         win.setAppDetails({
           appId: APP_ID,
           appIconPath: iconPath,
           appIconIndex: 0,
-          relaunchCommand: resolveRelaunchCommand(),
+          relaunchCommand: relaunchCmd,
           relaunchDisplayName: APP_DISPLAY_NAME,
         });
         applied = true;
+        appDetailsOk = true;
       } catch (err) {
         dbg('set-app-details-err:' + err);
+        logIconEvent('set-app-details-err', { reason, iconPath, err: String((err && err.message) || err) });
       }
     }
   }
+  logIconEvent('apply-window-icon', { reason, applied, method, iconPath, appDetailsOk, relaunchCmd });
   return applied;
 }
 
@@ -199,6 +232,8 @@ function watchWindowIconHealth(win) {
   if (!win || win.isDestroyed()) return () => {};
   let timer = null;
   let postShowTimer = null;
+  let diagTimer = null;
+  let startupDiagDone = false;
 
   const scheduleRefresh = (reason, delayMs = 250) => {
     clearTrackedTimeout(timer);
@@ -206,7 +241,7 @@ function watchWindowIconHealth(win) {
       timer = null;
       if (!win || win.isDestroyed()) return;
       cachedIcon = null;
-      applyWindowIcon(win);
+      applyWindowIcon(win, reason);
       dbg('icon-refreshed:' + reason);
     }, delayMs);
   };
@@ -217,9 +252,18 @@ function watchWindowIconHealth(win) {
     postShowTimer = setTrackedTimeout(() => {
       postShowTimer = null;
       if (!win || win.isDestroyed()) return;
-      applyWindowIcon(win);
+      applyWindowIcon(win, 'post-show');
       dbg('icon-refreshed:post-show');
     }, 1000);
+    if (!startupDiagDone) {
+      startupDiagDone = true;
+      clearTrackedTimeout(diagTimer);
+      diagTimer = setTrackedTimeout(() => {
+        diagTimer = null;
+        if (!win || win.isDestroyed()) return;
+        captureIconDiagSnapshot(win, 'startup-post-show', syncStableIcoPath()).catch(() => {});
+      }, 1800);
+    }
   };
   const onRestore = () => scheduleRefresh('restore');
   const onDisplayMetrics = () => scheduleRefresh('display-metrics');
@@ -239,8 +283,10 @@ function watchWindowIconHealth(win) {
   const cleanup = () => {
     clearTrackedTimeout(timer);
     clearTrackedTimeout(postShowTimer);
+    clearTrackedTimeout(diagTimer);
     timer = null;
     postShowTimer = null;
+    diagTimer = null;
     try {
       screen.removeListener('display-metrics-changed', onDisplayMetrics);
       screen.removeListener('display-added', onDisplayAdded);

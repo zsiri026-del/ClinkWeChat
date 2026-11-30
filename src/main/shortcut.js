@@ -9,9 +9,10 @@ const {
   syncStableIcoPath,
   notifyShellIconChanged,
 } = require('./window-icon');
+const { logIconEvent } = require('./icon-diag');
 
 const SHORTCUT_NAME = '技术chat';
-const LEGACY_SHORTCUT_NAMES = ['客服在线平台'];
+const LEGACY_SHORTCUT_NAMES = ['客服在线平台', 'ClinkWeChat'];
 const OWNED_EXE_NAMES = new Set(['客服在线平台.exe', '技术chat.exe', 'clinkwechat.exe']);
 const OWNED_EXE_PATTERNS = [/^kefuonline-.*\.exe$/i, /^techchat-.*\.exe$/i];
 
@@ -102,10 +103,15 @@ function resolveShortcutIcon() {
 
 function buildShortcutOptions(info, iconPath) {
   const exe = resolveExecutablePath();
+  const infoTarget = info && info.target && fs.existsSync(info.target) ? info.target : '';
+  const target = infoTarget || exe;
+  const cwd = infoTarget && info && info.cwd && fs.existsSync(info.cwd)
+    ? info.cwd
+    : app && app.isPackaged ? path.dirname(target) : ROOT;
   return {
-    target: (info && info.target) || exe,
-    cwd: (info && info.cwd) || (app && app.isPackaged ? path.dirname(exe) : ROOT),
-    args: info && typeof info.args === 'string' ? info.args : app && app.isPackaged ? '' : `"${ROOT}"`,
+    target,
+    cwd,
+    args: infoTarget && info && typeof info.args === 'string' ? info.args : app && app.isPackaged ? '' : `"${ROOT}"`,
     description: `${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
     icon: iconPath,
     iconIndex: 0,
@@ -195,9 +201,11 @@ function migrateLegacyDesktopShortcut() {
           fs.rmSync(oldLnk, { force: true });
           changed = true;
           dbg(`shortcut-migrated:${kind}:${oldName}->${SHORTCUT_NAME}`);
-        } catch {
+          logIconEvent('shortcut-migrated', { kind, from: oldLnk, to: newLnk, iconPath });
+        } catch (rmErr) {
           /* e.g. public desktop without elevation; keep new shortcut */
           changed = true;
+          logIconEvent('shortcut-remove-old-err', { kind, oldLnk, err: String((rmErr && rmErr.message) || rmErr) });
         }
       }
     }
@@ -219,15 +227,17 @@ function migrateLegacyDesktopShortcut() {
             if (updated) {
               changed = true;
               dbg(`shortcut-icon-refreshed:${kind}`);
+              logIconEvent('shortcut-icon-refreshed', { kind, file: newLnk, oldIcon: cur.icon, newIcon: iconPath });
             }
           }
         }
-      } catch {
-        /* ignore */
+      } catch (updErr) {
+        logIconEvent('shortcut-refresh-err', { kind, file: newLnk, err: String((updErr && updErr.message) || updErr) });
       }
     }
   }
 
+  logIconEvent('shortcut-migrate-done', { changed, iconPath });
   if (changed) notifyShellIconChanged();
   return changed;
 }

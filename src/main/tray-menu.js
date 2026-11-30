@@ -5,6 +5,8 @@ const { APP_DISPLAY_NAME } = require('./config');
 const { ctx, send } = require('./state');
 const { optimizeMemory } = require('./memory');
 const { checkForUpdates } = require('./updater');
+const { syncStableIcoPath } = require('./window-icon');
+const { openIconDiagLog } = require('./icon-diag');
 
 function buildTrayMenu({ showFn, refreshFn }) {
   const onTop = !!(ctx.win && !ctx.win.isDestroyed() && ctx.win.isAlwaysOnTop());
@@ -25,6 +27,7 @@ function buildTrayMenu({ showFn, refreshFn }) {
       },
       { label: '立即释放内存', click: () => optimizeMemory('tray').catch(() => {}) },
       { label: '检查更新', click: () => { showFn(); checkForUpdates(true).catch(() => {}); } },
+      { label: '查看图标诊断日志', click: () => { openIconDiagLog(ctx.win, syncStableIcoPath()).catch(() => {}); } },
       { type: 'separator' },
       {
         label: '重启客户端',

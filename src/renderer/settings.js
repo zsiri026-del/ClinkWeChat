@@ -65,6 +65,14 @@
     bind('miOptimizeMem', () => { closePopup(); Shell.memory.runOptimize(); });
     bind('miClear', async () => { closePopup(); Shell.hasLoadedOnce = false; await window.app.clear(); });
     bind('miExternal', () => { closePopup(); window.app.external(); });
+    bind('miIconDiag', async () => {
+      closePopup();
+      Shell.flashToast('正在采集图标诊断日志…', 4000);
+      try {
+        const r = await window.app.openIconDiag();
+        if (r && r.logPath) Shell.flashToast('诊断日志已定位：' + r.logPath, 9000);
+      } catch {}
+    });
     bind('miDevtools', () => { closePopup(); window.app.devtools(); });
     bind('miRestart', () => { closePopup(); window.app.window('restart'); });
     bind('miQuit', () => { closePopup(); window.app.window('quit'); });

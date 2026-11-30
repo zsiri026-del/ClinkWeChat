@@ -1,5 +1,20 @@
 # 变更记录
 
+## 2.2.5 — 2026-11-30
+
+### [2026-11-30 12:26:00] feat: 新增全链路任务栏图标 Win32 诊断日志与一键定位入口，并优化 Windows DPI 图标加载
+
+- 变更：
+  1. **新增图标全链路诊断日志**（`src/main/icon-diag.js`）：
+     - 启动窗口展示 1.8 秒后自动采集完整诊断快照写入 `%APPDATA%\clink-wechat\icon-diag.log`（自动限容滚动，不阻塞界面），记录版本/热更新状态、多屏 DPI、PNG/ICO 帧结构、`app-icon-<hash8>.ico`、桌面/公共桌面/开始菜单/任务栏固定快捷方式属性、Win32 `HWND` 样式与 `WM_GETICON`/`GCLP_HICON` 像素检测、`SHGetPropertyStoreForWindow` 实际属性值、`LoadImageW`/`ExtractIconExW` 加载结果、显卡驱动版本与系统 `iconcache_*.db` 状态；
+     - 设置弹窗与右下角托盘菜单均新增「查看图标诊断日志」一键采集并在资源管理器中直接定位 `icon-diag.log`。
+  2. **优化 Windows 运行时 `win.setIcon` 策略**（`src/main/window-icon.js`）：
+     - Windows 平台优先直传内容哈希多尺寸 `.ico` 路径给 `win.setIcon(icoPath)`，使系统直接按当前 DPI 创建精确尺寸的 `ICON_BIG` 与 `ICON_SMALL`，同时保留 `nativeImage` 兜底与全链路日志埋点。
+- 文件：`src/main/icon-diag.js`、`src/main/window-icon.js`、`src/main/window.js`、`src/main/shortcut.js`、`src/main/ipc.js`、`src/preload.js`、`src/main/tray-menu.js`、`src/index.html`、`src/renderer/settings.js`、`package.json`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、本机 Electron 45.2.3 诊断探针实跑与全量安装包构建。
+
+---
+
 ## 2.2.4 — 2026-11-30
 
 ### [2026-11-30 11:18:00] fix: 紧急修复 Electron 45 异步 clipboard 变更导致聊天界面复制粘贴失效问题

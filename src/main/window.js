@@ -41,7 +41,7 @@ function createWindow() {
   });
 
   ctx.win = win;
-  applyWindowIcon(win);
+  applyWindowIcon(win, 'create');
   watchWindowIconHealth(win);
   win.setMenu(null);
   win.loadFile(path.join(__dirname, '..', 'index.html'));
@@ -60,7 +60,7 @@ function createWindow() {
     clearTrackedTimeout(showFallbackTimer);
     showFallbackTimer = null;
     ctx.win.show();
-    applyWindowIcon(ctx.win);
+    applyWindowIcon(ctx.win, 'ready-to-show');
     layoutView();
     createTray(createWindow);
   };
