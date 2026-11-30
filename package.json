@@ -1,8 +1,8 @@
 {
   "name": "clink-wechat",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "private": true,
-  "description": "客服在线平台：渐变美学风格在线客服桌面客户端（低内存防泄漏 + 后台热更新版）",
+  "description": "技术chat：渐变美学风格在线客服桌面客户端（低内存防泄漏 + 后台热更新版）",
   "main": "src/main/boot.js",
   "author": "zsiri026-del",
   "license": "MIT",
@@ -23,7 +23,7 @@
   },
   "build": {
     "appId": "com.local.clinkwechat",
-    "productName": "客服在线平台",
+    "productName": "技术chat",
     "directories": {
       "output": "dist"
     },

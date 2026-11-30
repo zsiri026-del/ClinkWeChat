@@ -3,28 +3,110 @@
 const { app, screen, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { APP_ID, assetPath, dbg } = require('./config');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { ROOT, APP_ID, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
 const { setTrackedTimeout, clearTrackedTimeout } = require('./state');
 
 let cachedIcon = null;
 let cachedStableIcoPath = '';
 
+function computeIconHash8(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
+}
+
+function resolveExecutablePath() {
+  if (process.env.PORTABLE_EXECUTABLE_FILE && fs.existsSync(process.env.PORTABLE_EXECUTABLE_FILE)) {
+    return process.env.PORTABLE_EXECUTABLE_FILE;
+  }
+  return process.execPath;
+}
+
+function resolveRelaunchCommand() {
+  const exe = resolveExecutablePath();
+  if (app && app.isPackaged) return `"${exe}"`;
+  return `"${exe}" "${ROOT}"`;
+}
+
+function buildMultiDpiWindowImage(basePngPath) {
+  const src = nativeImage.createFromPath(basePngPath);
+  if (!src || src.isEmpty()) return null;
+
+  // Build crisp per-DPI representations so Windows taskbar (100%/125%/150%/200%)
+  // receives exact-size HICON bitmaps instead of a single 256px bitmap.
+  if (typeof nativeImage.createEmpty === 'function') {
+    try {
+      const multi = nativeImage.createEmpty();
+      const specs = [
+        { scaleFactor: 1.0, size: 32 },
+        { scaleFactor: 1.25, size: 40 },
+        { scaleFactor: 1.5, size: 48 },
+        { scaleFactor: 2.0, size: 64 },
+        { scaleFactor: 4.0, size: 128 },
+      ];
+      for (const { scaleFactor, size } of specs) {
+        const resized = src.resize({ width: size, height: size, quality: 'best' });
+        multi.addRepresentation({
+          scaleFactor,
+          width: size,
+          height: size,
+          buffer: resized.toPNG(),
+        });
+      }
+      if (!multi.isEmpty()) return multi;
+    } catch (err) {
+      dbg('multi-dpi-icon-err:' + err);
+    }
+  }
+  return src;
+}
+
 function loadWindowIcon() {
   if (cachedIcon && !cachedIcon.isEmpty()) return cachedIcon;
-  for (const name of ['icon-v2.png', 'icon-v2.ico']) {
-    try {
-      const p = assetPath(name);
-      if (!p || !fs.existsSync(p)) continue;
-      const img = nativeImage.createFromPath(p);
+  try {
+    const pngPath = assetPath('icon-v2.png');
+    if (pngPath && fs.existsSync(pngPath)) {
+      const multi = buildMultiDpiWindowImage(pngPath);
+      if (multi && !multi.isEmpty()) {
+        cachedIcon = multi;
+        return cachedIcon;
+      }
+    }
+  } catch (err) {
+    dbg('load-png-icon-err:' + err);
+  }
+  try {
+    const icoPath = syncStableIcoPath() || assetPath('icon-v2.ico');
+    if (icoPath && fs.existsSync(icoPath)) {
+      const img = nativeImage.createFromPath(icoPath);
       if (img && !img.isEmpty()) {
         cachedIcon = img;
         return cachedIcon;
       }
-    } catch {
-      /* fallback to next candidate */
     }
+  } catch (err) {
+    dbg('load-ico-icon-err:' + err);
   }
   return undefined;
+}
+
+function pruneStaleIcons(userData, keepName) {
+  try {
+    for (const entry of fs.readdirSync(userData, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const name = entry.name;
+      if (name === keepName) continue;
+      if (name === 'app-icon.ico' || /^app-icon-[0-9a-f]{8}\.ico$/i.test(name)) {
+        try {
+          fs.rmSync(path.join(userData, name), { force: true });
+        } catch {
+          /* file may still be held by Shell cache; safe to ignore */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function syncStableIcoPath() {
@@ -33,13 +115,15 @@ function syncStableIcoPath() {
   try {
     if (srcIco && fs.existsSync(srcIco) && app && typeof app.getPath === 'function') {
       const userData = app.getPath('userData');
-      const stablePath = path.join(userData, 'app-icon.ico');
       const srcBuf = fs.readFileSync(srcIco);
+      const hash8 = computeIconHash8(srcBuf);
+      // Content-hashed filename guarantees Windows Shell IconCache never serves stale blank/old icon bytes.
+      const fileName = `app-icon-${hash8}.ico`;
+      const stablePath = path.join(userData, fileName);
       let needWrite = true;
       if (fs.existsSync(stablePath)) {
         try {
-          const curBuf = fs.readFileSync(stablePath);
-          if (curBuf.equals(srcBuf)) needWrite = false;
+          if (fs.readFileSync(stablePath).equals(srcBuf)) needWrite = false;
         } catch {
           needWrite = true;
         }
@@ -49,6 +133,7 @@ function syncStableIcoPath() {
         const tmp = `${stablePath}.${process.pid}.tmp`;
         fs.writeFileSync(tmp, srcBuf);
         fs.renameSync(tmp, stablePath);
+        pruneStaleIcons(userData, fileName);
       }
       cachedStableIcoPath = stablePath;
       return cachedStableIcoPath;
@@ -57,7 +142,25 @@ function syncStableIcoPath() {
     dbg('stable-ico-sync-err:' + err);
   }
   if (srcIco && fs.existsSync(srcIco)) return srcIco;
-  return app && app.isPackaged ? process.execPath : '';
+  return app && app.isPackaged ? resolveExecutablePath() : '';
+}
+
+function notifyShellIconChanged() {
+  if (process.platform !== 'win32') return;
+  try {
+    const ps = [
+      'Add-Type -MemberDefinition \'[DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);\' -Name ShellNotify -Namespace ClinkUtil',
+      '[ClinkUtil.ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)',
+    ].join('; ');
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
+      { detached: true, stdio: 'ignore', windowsHide: true },
+    );
+    child.unref();
+  } catch (err) {
+    dbg('shell-notify-err:' + err);
+  }
 }
 
 function applyWindowIcon(win) {
@@ -80,6 +183,8 @@ function applyWindowIcon(win) {
           appId: APP_ID,
           appIconPath: iconPath,
           appIconIndex: 0,
+          relaunchCommand: resolveRelaunchCommand(),
+          relaunchDisplayName: APP_DISPLAY_NAME,
         });
         applied = true;
       } catch (err) {
@@ -93,8 +198,9 @@ function applyWindowIcon(win) {
 function watchWindowIconHealth(win) {
   if (!win || win.isDestroyed()) return () => {};
   let timer = null;
+  let postShowTimer = null;
 
-  const scheduleRefresh = (reason) => {
+  const scheduleRefresh = (reason, delayMs = 250) => {
     clearTrackedTimeout(timer);
     timer = setTrackedTimeout(() => {
       timer = null;
@@ -102,16 +208,25 @@ function watchWindowIconHealth(win) {
       cachedIcon = null;
       applyWindowIcon(win);
       dbg('icon-refreshed:' + reason);
-    }, 250);
+    }, delayMs);
   };
 
-  const onShow = () => scheduleRefresh('show');
+  const onShow = () => {
+    scheduleRefresh('show', 200);
+    clearTrackedTimeout(postShowTimer);
+    postShowTimer = setTrackedTimeout(() => {
+      postShowTimer = null;
+      if (!win || win.isDestroyed()) return;
+      applyWindowIcon(win);
+      dbg('icon-refreshed:post-show');
+    }, 1000);
+  };
   const onRestore = () => scheduleRefresh('restore');
   const onDisplayMetrics = () => scheduleRefresh('display-metrics');
   const onDisplayAdded = () => scheduleRefresh('display-added');
   const onDisplayRemoved = () => scheduleRefresh('display-removed');
   const onChildGone = (_event, details) => {
-    if (details && details.type === 'GPU') scheduleRefresh('gpu-restart');
+    if (details && details.type === 'GPU') scheduleRefresh('gpu-restart', 400);
   };
 
   win.on('show', onShow);
@@ -123,7 +238,9 @@ function watchWindowIconHealth(win) {
 
   const cleanup = () => {
     clearTrackedTimeout(timer);
+    clearTrackedTimeout(postShowTimer);
     timer = null;
+    postShowTimer = null;
     try {
       screen.removeListener('display-metrics-changed', onDisplayMetrics);
       screen.removeListener('display-added', onDisplayAdded);
@@ -144,8 +261,12 @@ function releaseWindowIconCache() {
 }
 
 module.exports = {
+  computeIconHash8,
+  resolveExecutablePath,
+  resolveRelaunchCommand,
   loadWindowIcon,
   syncStableIcoPath,
+  notifyShellIconChanged,
   applyWindowIcon,
   watchWindowIconHealth,
   releaseWindowIconCache,

@@ -2,7 +2,7 @@
 
 const { BrowserWindow, screen } = require('electron');
 const path = require('node:path');
-const { ROOT, TARGET_URL } = require('./config');
+const { ROOT, TARGET_URL, APP_DISPLAY_NAME } = require('./config');
 const { ctx, send, setTrackedTimeout, clearTrackedTimeout } = require('./state');
 const { settings, readWindowState, saveWindowState } = require('./store');
 const { sanitizeBounds } = require('./bounds');
@@ -29,7 +29,7 @@ function createWindow() {
     frame: false,
     show: false,
     backgroundColor: '#0f172a',
-    title: '客服在线平台',
+    title: APP_DISPLAY_NAME,
     icon: loadWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),

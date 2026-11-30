@@ -3,11 +3,17 @@
 const { app, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { ROOT, APP_ID, assetPath, dbg } = require('./config');
-const { syncStableIcoPath } = require('./window-icon');
+const { ROOT, APP_ID, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
+const {
+  resolveExecutablePath,
+  syncStableIcoPath,
+  notifyShellIconChanged,
+} = require('./window-icon');
 
 const SHORTCUT_NAME = '技术chat';
 const LEGACY_SHORTCUT_NAMES = ['客服在线平台'];
+const OWNED_EXE_NAMES = new Set(['客服在线平台.exe', '技术chat.exe', 'clinkwechat.exe']);
+const OWNED_EXE_PATTERNS = [/^kefuonline-.*\.exe$/i, /^techchat-.*\.exe$/i];
 
 function getDesktopDir() {
   try {
@@ -19,41 +25,104 @@ function getDesktopDir() {
   return path.join(app.getPath('home'), 'Desktop');
 }
 
+function getShortcutCandidateDirs() {
+  const raw = [];
+  try {
+    const userDesktop = getDesktopDir();
+    if (userDesktop) raw.push({ dir: userDesktop, kind: 'user-desktop' });
+  } catch {
+    /* ignore */
+  }
+  if (process.platform === 'win32') {
+    const pub = process.env.PUBLIC || 'C:\\Users\\Public';
+    raw.push({ dir: path.join(pub, 'Desktop'), kind: 'public-desktop' });
+    if (process.env.APPDATA) {
+      raw.push({
+        dir: path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+        kind: 'user-start-menu',
+      });
+      raw.push({
+        dir: path.join(
+          process.env.APPDATA,
+          'Microsoft',
+          'Internet Explorer',
+          'Quick Launch',
+          'User Pinned',
+          'TaskBar',
+        ),
+        kind: 'taskbar-pinned',
+      });
+    }
+    const progData = process.env.ProgramData || 'C:\\ProgramData';
+    raw.push({
+      dir: path.join(progData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      kind: 'common-start-menu',
+    });
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item.dir) continue;
+    const norm = path.resolve(item.dir).toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(item);
+  }
+  return out;
+}
+
 function isOwnedShortcut(details) {
   if (!details || typeof details !== 'object') return false;
   if (details.appUserModelId && details.appUserModelId === APP_ID) return true;
-  const target = String(details.target || '').toLowerCase();
+  const target = String(details.target || '').trim();
   const args = String(details.args || '').toLowerCase();
-  const curExec = String(process.execPath || '').toLowerCase();
-  if (target && curExec && path.resolve(target) === path.resolve(curExec)) {
-    if (!app.isPackaged) return args.includes(path.basename(ROOT).toLowerCase());
-    return true;
+  if (!target) return false;
+
+  const targetLower = target.toLowerCase();
+  const rootName = path.basename(ROOT).toLowerCase();
+  const candidates = [resolveExecutablePath(), process.execPath].filter(Boolean);
+  for (const cur of candidates) {
+    if (path.resolve(targetLower) === path.resolve(String(cur).toLowerCase())) {
+      if (!app || !app.isPackaged) return args.includes(rootName);
+      return true;
+    }
   }
-  const base = path.basename(target);
-  return base === '客服在线平台.exe' || base === 'clinkwechat.exe';
+
+  const base = path.basename(targetLower);
+  if (OWNED_EXE_NAMES.has(base)) return true;
+  if (OWNED_EXE_PATTERNS.some((re) => re.test(base))) return true;
+  if (base === 'electron.exe' && args.includes(rootName)) return true;
+  return false;
 }
 
 function resolveShortcutIcon() {
   return syncStableIcoPath() || assetPath('icon-v2.ico');
 }
 
+function buildShortcutOptions(info, iconPath) {
+  const exe = resolveExecutablePath();
+  return {
+    target: (info && info.target) || exe,
+    cwd: (info && info.cwd) || (app && app.isPackaged ? path.dirname(exe) : ROOT),
+    args: info && typeof info.args === 'string' ? info.args : app && app.isPackaged ? '' : `"${ROOT}"`,
+    description: `${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
+    icon: iconPath,
+    iconIndex: 0,
+    appUserModelId: APP_ID,
+  };
+}
+
 function installDesktopShortcut() {
   const desktop = getDesktopDir();
   const lnk = path.join(desktop, `${SHORTCUT_NAME}.lnk`);
+  const iconPath = resolveShortcutIcon();
   try {
     fs.rmSync(lnk, { force: true });
   } catch {
     /* ignore */
   }
-  const ok = shell.writeShortcutLink(lnk, 'create', {
-    target: process.execPath,
-    cwd: app.isPackaged ? path.dirname(process.execPath) : ROOT,
-    args: app.isPackaged ? '' : `"${ROOT}"`,
-    description: `${SHORTCUT_NAME} · 在线客服桌面客户端`,
-    icon: resolveShortcutIcon(),
-    iconIndex: 0,
-    appUserModelId: APP_ID,
-  });
+  const ok = shell.writeShortcutLink(lnk, 'create', buildShortcutOptions(null, iconPath));
 
   if (ok) {
     for (const oldName of LEGACY_SHORTCUT_NAMES) {
@@ -66,63 +135,107 @@ function installDesktopShortcut() {
         /* ignore */
       }
     }
+    notifyShellIconChanged();
   }
   console.log('shortcut:', ok, lnk);
   return ok;
 }
 
+function sameFilePath(a, b) {
+  if (!a || !b) return false;
+  return path.resolve(String(a)).toLowerCase() === path.resolve(String(b)).toLowerCase();
+}
+
 function migrateLegacyDesktopShortcut() {
   if (process.platform !== 'win32') return false;
-  let desktop;
-  try {
-    desktop = getDesktopDir();
-  } catch {
-    return false;
+  const iconPath = resolveShortcutIcon();
+  const dirs = getShortcutCandidateDirs();
+  const userDesktop = dirs.find((d) => d.kind === 'user-desktop')?.dir || '';
+  let changed = false;
+
+  for (const { dir, kind } of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    const newLnk = path.join(dir, `${SHORTCUT_NAME}.lnk`);
+
+    for (const oldName of LEGACY_SHORTCUT_NAMES) {
+      const oldLnk = path.join(dir, `${oldName}.lnk`);
+      if (!fs.existsSync(oldLnk)) continue;
+      let info;
+      try {
+        info = shell.readShortcutLink(oldLnk);
+      } catch {
+        continue;
+      }
+      if (!isOwnedShortcut(info)) continue;
+
+      let wroteNew = fs.existsSync(newLnk);
+      if (!wroteNew) {
+        try {
+          wroteNew = shell.writeShortcutLink(newLnk, 'create', buildShortcutOptions(info, iconPath));
+        } catch {
+          wroteNew = false;
+        }
+      }
+      if (!wroteNew && kind === 'public-desktop' && userDesktop && fs.existsSync(userDesktop)) {
+        const fallbackLnk = path.join(userDesktop, `${SHORTCUT_NAME}.lnk`);
+        if (!fs.existsSync(fallbackLnk)) {
+          try {
+            if (shell.writeShortcutLink(fallbackLnk, 'create', buildShortcutOptions(info, iconPath))) {
+              changed = true;
+              dbg(`shortcut-fallback-created:${fallbackLnk}`);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      if (wroteNew) {
+        try {
+          fs.rmSync(oldLnk, { force: true });
+          changed = true;
+          dbg(`shortcut-migrated:${kind}:${oldName}->${SHORTCUT_NAME}`);
+        } catch {
+          /* e.g. public desktop without elevation; keep new shortcut */
+          changed = true;
+        }
+      }
+    }
+
+    // Refresh existing 技术chat.lnk icon & AppUserModelId so redesigned icons apply immediately
+    if (fs.existsSync(newLnk)) {
+      try {
+        const cur = shell.readShortcutLink(newLnk);
+        if (isOwnedShortcut(cur)) {
+          const needIcon = iconPath && !sameFilePath(cur.icon, iconPath);
+          const needAppId = cur.appUserModelId !== APP_ID;
+          if (needIcon || needAppId) {
+            const updated = shell.writeShortcutLink(newLnk, 'update', {
+              icon: iconPath,
+              iconIndex: 0,
+              appUserModelId: APP_ID,
+              description: `${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
+            });
+            if (updated) {
+              changed = true;
+              dbg(`shortcut-icon-refreshed:${kind}`);
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
   }
-  if (!desktop || !fs.existsSync(desktop)) return false;
 
-  const newLnk = path.join(desktop, `${SHORTCUT_NAME}.lnk`);
-  let migrated = false;
-
-  for (const oldName of LEGACY_SHORTCUT_NAMES) {
-    const oldLnk = path.join(desktop, `${oldName}.lnk`);
-    if (!fs.existsSync(oldLnk)) continue;
-    let info;
-    try {
-      info = shell.readShortcutLink(oldLnk);
-    } catch {
-      continue;
-    }
-    if (!isOwnedShortcut(info)) continue;
-
-    if (!fs.existsSync(newLnk)) {
-      const created = shell.writeShortcutLink(newLnk, 'create', {
-        target: info.target || process.execPath,
-        cwd: info.cwd || (app.isPackaged ? path.dirname(process.execPath) : ROOT),
-        args: typeof info.args === 'string' ? info.args : '',
-        description: `${SHORTCUT_NAME} · 在线客服桌面客户端`,
-        icon: resolveShortcutIcon(),
-        iconIndex: 0,
-        appUserModelId: APP_ID,
-      });
-      if (!created) continue;
-    }
-
-    try {
-      fs.rmSync(oldLnk, { force: true });
-      migrated = true;
-      dbg(`shortcut-migrated:${oldName}->${SHORTCUT_NAME}`);
-    } catch {
-      /* ignore */
-    }
-  }
-
-  return migrated;
+  if (changed) notifyShellIconChanged();
+  return changed;
 }
 
 module.exports = {
   SHORTCUT_NAME,
   LEGACY_SHORTCUT_NAMES,
+  getShortcutCandidateDirs,
   isOwnedShortcut,
   installDesktopShortcut,
   migrateLegacyDesktopShortcut,

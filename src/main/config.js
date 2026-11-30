@@ -9,6 +9,7 @@ const TARGET_URL =
 const TRUSTED_HOSTS = ['clink.cn'];
 const PARTITION = 'persist:clink';
 const APP_ID = 'com.local.clinkwechat';
+const APP_DISPLAY_NAME = '技术chat';
 const UPDATE_MANIFEST_URL =
   process.env.CLINK_UPDATE_URL ||
   'https://github.com/zsiri026-del/ClinkWeChat/releases/latest/download/update-manifest.json';
@@ -62,6 +63,7 @@ module.exports = {
   TRUSTED_HOSTS,
   PARTITION,
   APP_ID,
+  APP_DISPLAY_NAME,
   UPDATE_MANIFEST_URL,
   RAIL_W,
   TITLE_H,

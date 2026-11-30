@@ -72,7 +72,7 @@ const manifest = {
   version,
   minShellVersion,
   publishedAt: new Date().toISOString(),
-  notes: process.env.RELEASE_NOTES || `客服在线平台 v${version}`,
+  notes: process.env.RELEASE_NOTES || `技术chat v${version}`,
   hotPatch: {
     url: `${baseUrl}/${patchName}`,
     sha256: sha256(patchBuf),

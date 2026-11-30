@@ -40,13 +40,28 @@ test('assets/icon-v2.ico contains Windows-standard BMP DIB small frames and 256p
   }
 });
 
-test('desktop shortcut name is 技术chat while preserving clink-wechat userData compatibility', () => {
+test('app branding & shortcut migration use 技术chat across desktop, public desktop, start menu, and UI while preserving clink-wechat userData', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'clink-wechat');
+  assert.equal(pkg.build.productName, '技术chat');
   assert.equal(pkg.build.nsis.shortcutName, '技术chat');
 
   const shortcutSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'shortcut.js'), 'utf8');
   assert.match(shortcutSrc, /const SHORTCUT_NAME = '技术chat';/);
+  assert.match(shortcutSrc, /public-desktop/);
+  assert.match(shortcutSrc, /user-start-menu/);
+  assert.match(shortcutSrc, /taskbar-pinned/);
+  assert.match(shortcutSrc, /kefuonline-/i);
+
+  const iconSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'window-icon.js'), 'utf8');
+  assert.match(iconSrc, /app-icon-\$\{hash8\}\.ico/);
+  assert.match(iconSrc, /relaunchDisplayName:\s*APP_DISPLAY_NAME/);
+  assert.match(iconSrc, /addRepresentation/);
+
+  for (const rel of ['src/index.html', 'src/main/window.js', 'src/main/tray.js', 'src/main/tray-menu.js', 'src/renderer/core.js']) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(content.includes('客服在线平台'), false, `${rel} 不应再包含旧名称「客服在线平台」`);
+  }
 });
 
 test('clipboard-files parses FileNameW, CF_HDROP, MIME types, and enforces limits', () => {

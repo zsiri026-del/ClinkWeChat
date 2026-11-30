@@ -1,5 +1,23 @@
 # 变更记录
 
+## 2.2.3 — 2026-11-30
+
+### [2026-11-30 10:36:00] fix: 重新设计「技术chat」新图标、彻底修复运行时任务栏空白图标并全面统一名称
+
+- 变更：
+  1. **全新「技术chat」图标视觉升级**：
+     - 重新设计 `assets/icon-master.svg`（深海钴蓝至极光青科技渐变圆角底板 + 立体纯白对话气泡 + 高对比 `>_` 技术符号与右上角翠绿在线脉冲徽章），并重新渲染 `assets/icon-v2.png` 与 Windows 标准 7 尺寸 BMP DIB + 256px PNG 混合 `assets/icon-v2.ico`，小尺寸（16/24/32px）任务栏下依然锐利醒目。
+  2. **运行时任务栏图标与缓存刷新彻底修复**：
+     - `src/main/window-icon.js` 为窗口图标构建多 DPI `nativeImage`（`1.0/1.25/1.5/2.0/4.0` 缩放表示），将稳定 ICO 升级为内容哈希命名 `%APPDATA%\clink-wechat\app-icon-<hash8>.ico` 并自动清理旧缓存文件，彻底绕过 Windows Shell 图标缓存残留；
+     - `win.setAppDetails` 补全 `relaunchCommand`（兼容安装版与便携版 `PORTABLE_EXECUTABLE_FILE`）与 `relaunchDisplayName: '技术chat'`，并在窗口显示后追加延迟自愈刷新与 `SHChangeNotify` 外壳刷新通知。
+  3. **全面更名为「技术chat」并增强快捷方式迁移**：
+     - 将 `package.json` 的 `build.productName`、窗口标题、页面标题与侧栏品牌名、托盘提示与菜单、热更新默认说明全部统一为「技术chat」（保持 `name: "clink-wechat"` 不变，确保 `%APPDATA%\clink-wechat` 本地数据与加密账号无缝继承）；
+     - `src/main/shortcut.js` 扩展迁移范围为**用户桌面、公共桌面（`Public\Desktop`）、用户/公共开始菜单、任务栏固定快捷方式**，支持识别便携版 `KefuOnline-*.exe` / `技术chat.exe`，且会自动刷新已存在的 `技术chat.lnk` 图标为新版哈希 ICO 并通知 Windows Explorer 立即重绘。
+- 文件：`assets/icon-master.svg`、`assets/icon-v2.png`、`assets/icon-v2.ico`、`src/main/config.js`、`src/main/window-icon.js`、`src/main/window.js`、`src/main/shortcut.js`、`src/main/tray.js`、`src/main/tray-menu.js`、`src/index.html`、`src/renderer/core.js`、`src/renderer/status.js`、`package.json`、`scripts/make-hot-patch.mjs`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Windows `LoadImageW` 全尺寸校验。
+
+---
+
 ## 2.2.2 — 2026-11-29
 
 ### [2026-11-29 20:00:00] fix: 修复显卡驱动更新后任务栏空白图标、新增对话框 Ctrl+V 粘贴文件、桌面图标更名为「技术chat」

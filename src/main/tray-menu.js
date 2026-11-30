@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, Menu } = require('electron');
+const { APP_DISPLAY_NAME } = require('./config');
 const { ctx, send } = require('./state');
 const { optimizeMemory } = require('./memory');
 const { checkForUpdates } = require('./updater');
@@ -10,7 +11,7 @@ function buildTrayMenu({ showFn, refreshFn }) {
   return {
     onTop,
     menu: Menu.buildFromTemplate([
-      { label: '打开客服在线平台', click: () => showFn() },
+      { label: `打开${APP_DISPLAY_NAME}`, click: () => showFn() },
       {
         label: '窗口置顶',
         type: 'checkbox',
