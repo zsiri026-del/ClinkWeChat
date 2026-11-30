@@ -1,5 +1,19 @@
 # 变更记录
 
+## 2.2.11 — 2026-11-30
+
+### [2026-11-30 15:56:00] fix: 粘贴写入文件上传框前静默触发按钮 click 预热 upload-url，彻底修复 OSS 405 偶发上传失败
+
+- 根因（由 `F12` Console/Network 实机截图证实）：
+  - 手动点击文件夹按钮上传时，Clink 会先在按钮 `click` 阶段请求 `https://chat-ws-bj.clink.cn/api/media/upload-url` 预热上传凭证，再在 `change` 时以 `PUT` 正常上传 OSS；
+  - 此前 `Ctrl+V` 直接跳过 `click` 派发 `change`，导致部分情况下上传凭证未初始化/过期，站点发错为 `POST` 并被阿里云 OSS 返回 `405 (Method Not Allowed)`。
+- 变更：
+  - `src/inject/paste-files-hook.js` 新增 `primeFileInputClick(input)`：写入文件前先向 `#tinetFileLoader` 派发冒泡 `click`（捕获阶段 `preventDefault()` 阻止弹出系统文件选择框并防重入死循环），激活站点 `.feature-btn` 的 `upload-url` 预热回调，220ms 后再写入文件并派发 `change`。
+- 文件：`src/inject/paste-files-hook.js`、`package.json`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.10 — 2026-11-30
 
 ### [2026-11-30 14:15:00] fix: 固化粘贴文件内存副本避免 NAS/大文件偶发上传失败，并放宽单文件上限至 200MB

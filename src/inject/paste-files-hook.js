@@ -327,6 +327,33 @@
     return best;
   }
 
+  function primeFileInputClick(input) {
+    if (!input || typeof input.addEventListener !== 'function' || typeof MouseEvent !== 'function') {
+      return false;
+    }
+    var seenFirst = false;
+    var guardClick = function (ev) {
+      ev.preventDefault();
+      if (seenFirst && typeof ev.stopPropagation === 'function') {
+        ev.stopPropagation();
+        return;
+      }
+      seenFirst = true;
+    };
+    input.addEventListener('click', guardClick, true);
+    try {
+      var ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+      input.dispatchEvent(ev);
+      diag('prime-input-click', { inputId: input.id || '', prevented: Boolean(ev.defaultPrevented) });
+      return true;
+    } catch (e) {
+      diag('prime-input-click-err', String(e));
+      return false;
+    } finally {
+      input.removeEventListener('click', guardClick, true);
+    }
+  }
+
   function assignFilesToInput(input, files) {
     function pushBatch(batch) {
       var dt = new DataTransfer();
@@ -345,21 +372,30 @@
       });
     }
 
-    if (files.length <= 1 || input.multiple) {
-      pushBatch(files);
-      return;
+    function runBatches() {
+      if (files.length <= 1 || input.multiple) {
+        pushBatch(files);
+        return;
+      }
+      pushBatch([files[0]]);
+      for (var idx = 1; idx < files.length; idx++) {
+        (function (file, delay) {
+          setTimeout(function () {
+            try { pushBatch([file]); } catch (e) {
+              diag('assign-batch-err', String(e));
+            }
+          }, delay);
+        })(files[idx], idx * 240);
+      }
     }
 
-    pushBatch([files[0]]);
-    for (var idx = 1; idx < files.length; idx++) {
-      (function (file, delay) {
-        setTimeout(function () {
-          try { pushBatch([file]); } catch (e) {
-            diag('assign-batch-err', String(e));
-          }
-        }, delay);
-      })(files[idx], idx * 240);
+    // Trigger the button's click handler (without opening the OS file picker) so Clink
+    // refreshes its /api/media/upload-url token before `change` starts the OSS upload.
+    if (primeFileInputClick(input)) {
+      setTimeout(runBatches, 220);
+      return;
     }
+    runBatches();
   }
 
   function snapshotFileToMemory(file) {
