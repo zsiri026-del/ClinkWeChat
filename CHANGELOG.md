@@ -1,5 +1,19 @@
 # 变更记录
 
+## 2.2.8 — 2026-11-30
+
+### [2026-11-30 13:39:00] fix: 修复 Word/exe/bat 等非图片文件 Ctrl+V 被站点 #editArea stopPropagation 吞掉无法粘贴的问题
+
+- 根因（由 `v2.2.7` 实机 `paste-diag.log` 精准定位）：
+  - `agent-bj.clink.cn` 聊天输入框 `<pre id="editArea" class="edit-area">` 的 `paste` 监听器在目标阶段调用了 `e.stopPropagation()` 且仅处理图片，导致此前挂在冒泡阶段的本地文件接管逻辑一次都未触发；而站点本身原生支持拖拽 `drop` 上传任意文件。
+- 变更：
+  1. **捕获阶段精准接管非图片文件**：`src/inject/paste-files-hook.js` 将非图片本地文件接管前移至 `paste` 捕获阶段（`true`），在 `#editArea` 调用 `stopPropagation()` 前拦截并交由我们分发；纯文本与纯图片（截图）依然 100% 放行不干扰；
+  2. **优先触发站点原生拖拽 `drop` 上传**：接管后优先向当前编辑区（`#editArea`）派发携带原生 `File` 的 `dragenter`/`dragover`/`drop` 冒泡事件，直接复用站点原生文件上传通道（兼容 `.docx`/`.pdf`/`.exe`/`.bat`/`.ini`/`.log` 等全类型与当前激活会话）；若站点未消费 `drop`，则自动回退匹配页面 `<input type="file">`。
+- 文件：`src/inject/paste-files-hook.js`、`package.json`、`tests/features.test.mjs`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Electron 45.2.3 合成 `DragEvent('drop')` 实测通过、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.2.7 — 2026-11-30
 
 ### [2026-11-30 13:33:00] feat: 新增文件粘贴全链路诊断日志（捕获 exe/Word 等文件无法粘贴的完整现场）

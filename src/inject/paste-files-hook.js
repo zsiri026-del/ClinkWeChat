@@ -358,12 +358,53 @@
     }
   }
 
-  function dispatchFallbackEvents(files, allowSyntheticPaste) {
+  function tryNativeDropOnTarget(files, preferredTarget) {
+    var target = preferredTarget && preferredTarget.nodeType === 1 ? preferredTarget : null;
+    if (!target) {
+      var docs = collectDocs();
+      for (var d = 0; d < docs.length; d++) {
+        target = findChatEditable(docs[d]);
+        if (target) break;
+      }
+    }
+    if (!target || typeof target.dispatchEvent !== 'function') return false;
+
+    try {
+      var dt = new DataTransfer();
+      for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
+
+      var enterEv = new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt });
+      var overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt });
+      var dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+      target.dispatchEvent(enterEv);
+      target.dispatchEvent(overEv);
+      target.dispatchEvent(dropEv);
+
+      var accepted = Boolean(dropEv.defaultPrevented);
+      diag('native-drop-try', {
+        target: descEl(target),
+        overPrevented: Boolean(overEv.defaultPrevented),
+        dropPrevented: accepted,
+        fileNames: files.map(function (f) { return f.name; }),
+      });
+      return accepted;
+    } catch (e) {
+      diag('native-drop-err', String(e));
+      return false;
+    }
+  }
+
+  function dispatchFallbackEvents(files, allowSyntheticPaste, preferredTarget) {
+    var targets = [];
+    if (preferredTarget && preferredTarget.nodeType === 1) targets.push(preferredTarget);
     var docs = collectDocs();
     for (var d = 0; d < docs.length; d++) {
-      var target = findChatEditable(docs[d]);
-      if (!target) continue;
+      var ed = findChatEditable(docs[d]);
+      if (ed && targets.indexOf(ed) < 0) targets.push(ed);
+    }
 
+    for (var t = 0; t < targets.length; t++) {
+      var target = targets[t];
       var dt = new DataTransfer();
       for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
 
@@ -394,7 +435,6 @@
         } catch (e) {}
       }
       diag('fallback-dispatch', {
-        docIdx: d,
         target: descEl(target),
         allowSyntheticPaste: Boolean(allowSyntheticPaste),
         pastePrevented: pastePrevented,
@@ -406,7 +446,19 @@
     return false;
   }
 
-  function deliverFiles(files, notice, allowSyntheticPaste, triggerSource) {
+  function deliverFiles(files, notice, allowSyntheticPaste, triggerSource, preferredTarget) {
+    // Strategy 1: If pasting onto an active chat area (e.g. #editArea), trigger the site's native drag-and-drop
+    // upload handler first — it honors the active chat tab and native upload UI for all file types.
+    if (preferredTarget && tryNativeDropOnTarget(files, preferredTarget)) {
+      var dropLabel = files.length === 1
+        ? '已粘贴文件：' + files[0].name
+        : '已粘贴 ' + files.length + ' 个文件';
+      if (notice) dropLabel += '（' + notice + '）';
+      showToast(dropLabel, false);
+      return true;
+    }
+
+    // Strategy 2: Match and populate the best <input type="file"> in the page / same-origin iframes.
     var audit = [];
     var docsInfo = collectDocsInfo();
     var match = findBestFileInput(files, audit);
@@ -432,7 +484,8 @@
       return true;
     }
 
-    if (dispatchFallbackEvents(files, allowSyntheticPaste)) {
+    // Strategy 3: Fallback event dispatch when no file input matched.
+    if (dispatchFallbackEvents(files, allowSyntheticPaste, preferredTarget)) {
       var fbLabel = files.length === 1
         ? '已尝试粘贴文件：' + files[0].name
         : '已尝试粘贴 ' + files.length + ' 个文件';
@@ -529,66 +582,52 @@
 
   function onNativePasteCapture(e) {
     if (!e || !e.clipboardData) return;
+    var cd = e.clipboardData;
     var docsInfo = collectDocsInfo();
+    var res = filterNativeFiles(cd);
+    var hasPwd = hasVisiblePasswordInput(document);
+    var allImages = res.valid.length > 0 && res.valid.every(isImageFile);
+
     diag('paste-capture', {
       target: descEl(e.target),
       active: descEl(document.activeElement),
       docsCount: docsInfo.docs.length,
       crossOriginIframes: docsInfo.crossOrigin,
-      cd: snapshotClipboardData(e.clipboardData),
-    });
-  }
-
-  function onNativePaste(e) {
-    if (!e) return;
-    var cd = e.clipboardData;
-    var res = cd ? filterNativeFiles(cd) : { valid: [], skippedReason: '', rawCount: 0, dirCount: 0 };
-    var hasPwd = hasVisiblePasswordInput(document);
-    var allImages = res.valid.length > 0 && res.valid.every(isImageFile);
-
-    diag('paste-bubble', {
-      defaultPrevented: Boolean(e.defaultPrevented),
       hasPwd: hasPwd,
       rawCount: res.rawCount,
       validCount: res.valid.length,
       dirCount: res.dirCount,
       allImages: allImages,
-      skippedReason: res.skippedReason,
-      files: res.valid.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
+      cd: snapshotClipboardData(cd),
     });
 
-    // Even if site called preventDefault() on a non-image file, still log DOM inputs census so we see why!
-    if (e.defaultPrevented) {
-      if (res.valid.length > 0 && !allImages) {
-        var auditPrev = [];
-        findBestFileInput(res.valid, auditPrev);
-        diag('site-prevented-non-image', {
-          files: res.valid.map(function (f) { return { name: f.name, type: f.type, size: Number(f.size || 0) }; }),
-          inputs: auditPrev,
-          toolbarHints: collectToolbarHints(collectDocs()),
-        });
-      }
-      return;
-    }
     if (hasPwd) return;
-    if (!cd) return;
 
     // Pure text / HTML paste: leave 100% untouched for native browser paste.
     if (!res.rawCount) return;
 
-    // Pure image / screenshot paste: leave untouched for the site's native image paste handler.
+    // Pure image / screenshot paste: leave 100% untouched for the site's native image paste handler.
     if (allImages) return;
 
+    // Non-image local files (Word/PDF/exe/bat/zip/...): handle right here in CAPTURE phase
+    // before the site's #editArea paste listener calls stopPropagation() and discards non-image files.
     if (!res.valid.length) {
       if (res.skippedReason) {
         e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
         showToast(res.skippedReason, true);
+      } else if (res.dirCount > 0) {
+        e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        showToast('暂不支持直接粘贴文件夹', true);
       }
       return;
     }
 
-    if (deliverFiles(res.valid, res.skippedReason, false, 'native-paste')) {
+    var preferredTarget = (e.target && e.target.nodeType === 1) ? e.target : document.activeElement;
+    if (deliverFiles(res.valid, res.skippedReason, false, 'capture-paste', preferredTarget)) {
       e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
     }
   }
 
@@ -597,7 +636,6 @@
     if (doc.__cwPasteListenerBound) return;
     doc.__cwPasteListenerBound = true;
     doc.addEventListener('paste', onNativePasteCapture, true);
-    doc.addEventListener('paste', onNativePaste, false);
   }
 
   function rebindAllDocs() {
@@ -630,7 +668,7 @@
     }
     if (!files.length) return;
 
-    deliverFiles(files, payload.notice || '', true, 'context-menu-ipc');
+    deliverFiles(files, payload.notice || '', true, 'context-menu-ipc', document.activeElement);
   }
 
   rebindAllDocs();

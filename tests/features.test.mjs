@@ -213,7 +213,7 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
     activeElement: null,
     body: { appendChild: () => {} },
     addEventListener: (type, fn, capture) => {
-      if (type === 'paste' && !capture) pasteListeners.push(fn);
+      if (type === 'paste' && capture) pasteListeners.push(fn);
     },
     createElement: () => ({
       setAttribute: () => {},
@@ -335,19 +335,58 @@ test('paste-files-hook contains zero setInterval/innerText and routes PDF vs PNG
   assert.equal(prevented, false);
   assert.equal(eventsLog.length, 0);
 
-  // 3) 非图片本地文件粘贴：自动路由到文件上传框并阻止插入文件名文本
+  // 3) 非图片本地文件粘贴（捕获阶段，在站点 #editArea stopPropagation 前接管）：
+  // 3a) 若编辑区支持原生 drop，则优先触发 drop 并阻止冒泡，不重复写 input
   eventsLog.length = 0;
   prevented = false;
+  let stopped = false;
+  let dropReceived = null;
+  const editArea = {
+    nodeType: 1,
+    tagName: 'PRE',
+    id: 'editArea',
+    className: 'edit-area',
+    isContentEditable: true,
+    dispatchEvent: (ev) => {
+      if (ev.type === 'drop') {
+        ev.preventDefault();
+        dropReceived = ev;
+      }
+      return true;
+    },
+  };
+  const nativeExe = { name: 'tool.exe', type: 'application/x-msdownload', size: 4096 };
+  onPaste({
+    target: editArea,
+    defaultPrevented: false,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+    clipboardData: {
+      items: [{ kind: 'file', type: 'application/x-msdownload', getAsFile: () => nativeExe }],
+      files: [nativeExe],
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.ok(dropReceived && dropReceived.type === 'drop');
+  assert.equal(eventsLog.length, 0);
+
+  // 3b) 若目标不响应 drop，则自动回退到文件上传 <input type="file">
+  eventsLog.length = 0;
+  prevented = false;
+  stopped = false;
   const nativePdf = { name: '手册.pdf', type: 'application/pdf', size: 2048 };
   onPaste({
     defaultPrevented: false,
     preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
     clipboardData: {
       items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => nativePdf }],
       files: [nativePdf],
     },
   });
   assert.equal(prevented, true);
+  assert.equal(stopped, true);
   assert.equal(fileInput.files.length, 1);
   assert.equal(fileInput.files[0].name, '手册.pdf');
   assert.ok(eventsLog.some((e) => e.id === 'file-upload' && e.type === 'change'));
