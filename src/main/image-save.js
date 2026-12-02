@@ -42,7 +42,7 @@ async function writeImage(buf, mime, suggestedName) {
   })();
   const { canceled, filePath } = await dialog.showSaveDialog(ctx.win, {
     title: '图片另存为',
-    defaultPath: path.join(dir, suggestedName || `image-${stamp()}.${extOf(mime)}`),
+    defaultPath: path.join(dir, suggestedName || `${stamp()}.${extOf(mime)}`),
     filters: IMG_FILTERS,
   });
   if (canceled || !filePath) return false;
@@ -56,7 +56,7 @@ async function saveImageFromUrl(url, suggestedName) {
   try {
     if (url.startsWith('data:')) {
       const { buf, mime } = decodeDataUrlLimited(url, MAX_IMG_BYTES);
-      return await writeImage(buf, mime, suggestedName || `image-${stamp()}.${extOf(mime)}`);
+      return await writeImage(buf, mime, suggestedName || `${stamp()}.${extOf(mime)}`);
     }
     if (url.startsWith('blob:')) {
       const res = await ctx.view.webContents.executeJavaScript(

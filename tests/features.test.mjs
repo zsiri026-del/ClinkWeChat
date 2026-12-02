@@ -399,3 +399,17 @@ test('image-fetch does not pass forbidden Referer header to Electron session.fet
   assert.equal(/headers\.Referer\s*=/.test(src), false, '不应向 session.fetch headers 写入禁用 Referer 头');
   assert.match(src, /credentials:\s*'include'/);
 });
+
+test('image save-as default filename uses Windows-safe timestamp format YYYY-MM-DD_HH-mm-ss.<ext>', () => {
+  const { stamp, guessFileName } = require('../src/main/image-fetch.js');
+  const fixed = new Date(2026, 11, 2, 22, 22, 21);
+  assert.equal(stamp(fixed), '2026-12-02_22-22-21');
+  assert.equal(guessFileName('https://oss.example.com/random-hash.jpg?sig=1', 'image/jpeg', fixed), '2026-12-02_22-22-21.jpg');
+  assert.equal(guessFileName('https://oss.example.com/media/123456', 'image/png', fixed), '2026-12-02_22-22-21.png');
+  assert.equal(guessFileName('https://oss.example.com/raw/pic.webp?token=abc', 'application/octet-stream', fixed), '2026-12-02_22-22-21.webp');
+  assert.equal(guessFileName('https://oss.example.com/raw/pic.jpeg', '', fixed), '2026-12-02_22-22-21.jpg');
+  assert.equal(/[\\/:*?"<>|]/.test(guessFileName('https://oss.example.com/a:b.png', 'image/png', fixed)), false);
+
+  const ctxMenuSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'context-menu.js'), 'utf8');
+  assert.match(ctxMenuSrc, /saveImageFromUrl\(imgUrl\)/);
+});

@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2.3.2 — 2026-12-02
+
+### [2026-12-02 22:26:00] feat: 图片另存为默认文件名统一使用时间格式命名（YYYY-MM-DD_HH-mm-ss）
+
+- 变更：
+  1. `src/main/image-fetch.js` 将 `stamp()` 升级为 Windows 文件名安全的补零时间格式 `YYYY-MM-DD_HH-mm-ss`（例如 `2026-12-02_22-22-21`），`guessFileName()` 统一生成 `<时间>.<真实扩展名>`，优先依据响应 MIME 推断扩展名并在 MIME 缺失时回退 URL 后缀；
+  2. `src/main/context-menu.js` 与 `src/main/image-save.js` 不再预先截取 URL 原文件名，确保右键「图片另存为…」在获取真实图片类型后弹出以当前时间命名的默认文件名；
+  3. `tests/features.test.mjs` 新增默认时间命名格式、扩展名推断与 Windows 非法字符防回归单元测试。
+- 文件：`src/main/image-fetch.js`、`src/main/image-save.js`、`src/main/context-menu.js`、`tests/features.test.mjs`、`package.json`、`src/index.html`、`CHANGELOG.md`
+- 验证：`npm run check`、`npm test`、Ed25519 签名热补丁构建验签。
+
+---
+
 ## 2.3.1 — 2026-11-30
 
 ### [2026-11-30 17:26:00] fix: 修复 Electron 45 下图片右键另存为报 net::ERR_BLOCKED_BY_CLIENT 失败问题

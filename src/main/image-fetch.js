@@ -6,32 +6,37 @@ const { ctx } = require('./state');
 
 const MAX_IMG_BYTES = 50 * 1024 * 1024;
 
-function extOf(mime) {
+function extFromUrl(url) {
+  try {
+    const base = decodeURIComponent((new URL(url).pathname.split('/').pop() || '').trim());
+    const m = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.exec(base);
+    if (!m) return '';
+    const ext = m[1].toLowerCase();
+    return ext === 'jpeg' ? 'jpg' : ext;
+  } catch {
+    return '';
+  }
+}
+
+function extOf(mime, url) {
   const t = String(mime || '').toLowerCase();
   if (t.includes('jpeg') || t.includes('jpg')) return 'jpg';
   if (t.includes('gif')) return 'gif';
   if (t.includes('webp')) return 'webp';
   if (t.includes('bmp')) return 'bmp';
   if (t.includes('svg')) return 'svg';
-  return 'png';
+  if (t.includes('png')) return 'png';
+  return (url && extFromUrl(url)) || 'png';
 }
 
-function stamp() {
-  const d = new Date();
+function stamp(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
   const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
-function guessFileName(url, mime) {
-  let name = '';
-  try {
-    name = decodeURIComponent((new URL(url).pathname.split('/').pop() || '').trim());
-  } catch {
-    name = '';
-  }
-  name = name.replace(/[\\/:*?"<>|]/g, '_');
-  if (!name) return `image-${stamp()}.${extOf(mime)}`;
-  return /\.[a-z0-9]{2,5}$/i.test(name) ? name : `${name}.${extOf(mime)}`;
+function guessFileName(url, mime, date) {
+  return `${stamp(date)}.${extOf(mime, url)}`;
 }
 
 async function readStreamLimited(body, maxBytes, onAbort) {

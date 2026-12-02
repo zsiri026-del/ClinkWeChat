@@ -4,7 +4,7 @@ const { Menu, MenuItem, clipboard } = require('electron');
 const { isTrusted } = require('./config');
 const { isSafeExternalUrl, openSafeExternal } = require('./security');
 const { ctx } = require('./state');
-const { guessFileName, saveImageFromUrl } = require('./image-save');
+const { saveImageFromUrl } = require('./image-save');
 const { hasClipboardFiles, pasteClipboardFilesToView } = require('./clipboard-files');
 
 function probeImageAt(wc, x, y) {
@@ -39,7 +39,7 @@ async function showContextMenu(wc, params) {
   if (imgUrl) {
     menu.append(new MenuItem({
       label: '图片另存为…',
-      click: () => saveImageFromUrl(imgUrl, guessFileName(imgUrl, '')),
+      click: () => saveImageFromUrl(imgUrl),
     }));
     menu.append(new MenuItem({
       label: '复制图片',
