@@ -1,6 +1,7 @@
 'use strict';
 
-const { app } = require('electron');
+const { app, shell } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { ROOT, UPDATE_MANIFEST_URL, dbg } = require('./config');
@@ -8,7 +9,7 @@ const { openSafeExternal } = require('./security');
 const { ctx, send, setTrackedTimeout, setTrackedInterval, clearTrackedTimeout, clearTrackedInterval } = require('./state');
 const { settings } = require('./store');
 const { compareSemver, readPkgVersion } = require('./semver');
-const { verifyUpdateManifest } = require('./update-verify');
+const { verifyUpdateManifest, selectPlatformInstaller } = require('./update-verify');
 const { stageHotPatchBuffer, commitHotPatch } = require('./hot-apply');
 const { fetchJsonWithTimeout, fetchBufferLimited, verifyFileSha256, downloadInstaller } = require('./update-download');
 
@@ -52,15 +53,40 @@ function emit(patch) {
   return snapshot;
 }
 
+function detectLinuxPackageType(resourcesPath = process.resourcesPath || '', execPath = process.execPath || '') {
+  if (resourcesPath) {
+    try {
+      const marker = path.join(resourcesPath, 'package-type');
+      if (fs.existsSync(marker)) {
+        const val = fs.readFileSync(marker, 'utf8').trim().toLowerCase();
+        if (val === 'deb' || val === 'portable') return val;
+      }
+    } catch {
+      /* fallback below */
+    }
+  }
+  const exe = path.posix.normalize(String(execPath || '').replace(/\\/g, '/'));
+  if (exe.startsWith('/opt/clink-wechat/')) return 'deb';
+  return 'portable';
+}
+
+function isLinuxPortableInstall() {
+  if (process.platform !== 'linux') return false;
+  return detectLinuxPackageType() !== 'deb';
+}
+
 async function prepareInstallerFallback(manifest) {
-  if (!manifest.installer || !manifest.installer.url) return null;
-  const exePath = await downloadInstaller(manifest.installer, manifest.version);
+  const info = selectPlatformInstaller(manifest, process.platform, process.arch, {
+    portable: isLinuxPortableInstall(),
+  });
+  if (!info || !info.url) return null;
+  const installerPath = await downloadInstaller(info, manifest.version);
   return {
     version: manifest.version,
     mode: 'installer',
     notes: manifest.notes || '',
-    filePath: exePath,
-    sha256: manifest.installer.sha256,
+    filePath: installerPath,
+    sha256: info.sha256,
     staged: null,
   };
 }
@@ -83,9 +109,12 @@ async function checkForUpdates(manual = false) {
     const canHot = Boolean(
       m.hotPatch && m.hotPatch.url && (!m.minShellVersion || compareSemver(shellVer, m.minShellVersion) >= 0),
     );
+    const platformInstaller = selectPlatformInstaller(m, process.platform, process.arch, {
+      portable: isLinuxPortableInstall(),
+    });
     const expectedSha = canHot
       ? String((m.hotPatch && m.hotPatch.sha256) || '').toLowerCase()
-      : String((m.installer && m.installer.sha256) || '').toLowerCase();
+      : String((platformInstaller && platformInstaller.sha256) || '').toLowerCase();
     const expectedMode = canHot ? 'hot' : 'installer';
     if (
       readyUpdate &&
@@ -156,9 +185,27 @@ function applyDownloadedUpdate() {
     }
   }
   if (readyUpdate.mode === 'installer' && verifyFileSha256(readyUpdate.filePath, readyUpdate.sha256)) {
-    ctx.quitting = true;
-    spawn(readyUpdate.filePath, [], { detached: true, stdio: 'ignore' }).unref();
-    app.exit(0);
+    if (process.platform === 'win32') {
+      ctx.quitting = true;
+      spawn(readyUpdate.filePath, [], { detached: true, stdio: 'ignore' }).unref();
+      app.exit(0);
+      return true;
+    }
+    const targetPath = readyUpdate.filePath;
+    if (targetPath.toLowerCase().endsWith('.tar.gz')) {
+      try { shell.showItemInFolder(targetPath); } catch {}
+      return true;
+    }
+    Promise.resolve(shell.openPath(targetPath))
+      .then((errMsg) => {
+        if (errMsg) {
+          dbg('open-installer-fallback:' + errMsg);
+          shell.showItemInFolder(targetPath);
+        }
+      })
+      .catch(() => {
+        try { shell.showItemInFolder(targetPath); } catch {}
+      });
     return true;
   }
   readyUpdate = null;
@@ -181,6 +228,7 @@ function stopUpdateScheduler() {
 }
 
 module.exports = {
+  detectLinuxPackageType,
   getUpdateState: () => buildPublicState(),
   checkForUpdates,
   applyDownloadedUpdate,

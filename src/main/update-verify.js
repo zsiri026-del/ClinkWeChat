@@ -65,6 +65,8 @@ function verifyManifestSignature(manifest, publicKeyPem = RELEASE_PUBLIC_KEY_PEM
   }
 }
 
+const PLATFORM_KEY_RE = /^[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)?$/i;
+
 function validateArtifact(art, label, manifestUrl) {
   if (!art || typeof art !== 'object') throw new Error(`${label}元数据缺失`);
   if (!isAllowedReleaseUrl(art.url, manifestUrl)) throw new Error(`${label}下载地址不受信任`);
@@ -72,6 +74,24 @@ function validateArtifact(art, label, manifestUrl) {
   if (art.size !== undefined && (!Number.isInteger(art.size) || art.size <= 0)) {
     throw new Error(`${label}体积元数据无效`);
   }
+}
+
+function selectPlatformInstaller(manifest, platform = process.platform, arch = process.arch, opts = {}) {
+  if (!manifest || typeof manifest !== 'object') return null;
+  const portable = Boolean(opts && opts.portable);
+  if (manifest.installers && typeof manifest.installers === 'object' && !Array.isArray(manifest.installers)) {
+    if (portable) {
+      const portableArt = manifest.installers[`${platform}-${arch}-portable`];
+      if (portableArt && typeof portableArt === 'object' && portableArt.url) return portableArt;
+      if (platform === 'linux') return null;
+    }
+    const exact = manifest.installers[`${platform}-${arch}`];
+    if (exact && typeof exact === 'object' && exact.url) return exact;
+  }
+  if (platform === 'win32' && manifest.installer && typeof manifest.installer === 'object' && manifest.installer.url) {
+    return manifest.installer;
+  }
+  return null;
 }
 
 function verifyUpdateManifest(manifest, opts = {}) {
@@ -85,7 +105,18 @@ function verifyUpdateManifest(manifest, opts = {}) {
   }
   if (manifest.hotPatch) validateArtifact(manifest.hotPatch, '热更新包', manifestUrl);
   if (manifest.installer) validateArtifact(manifest.installer, '全量安装包', manifestUrl);
-  if (!manifest.hotPatch && !manifest.installer) {
+  let hasPlatformInstallers = false;
+  if (manifest.installers !== undefined) {
+    if (!manifest.installers || typeof manifest.installers !== 'object' || Array.isArray(manifest.installers)) {
+      throw new Error('多平台安装包元数据无效');
+    }
+    for (const [key, art] of Object.entries(manifest.installers)) {
+      if (!PLATFORM_KEY_RE.test(key)) throw new Error(`平台标识无效: ${key}`);
+      validateArtifact(art, `全量安装包(${key})`, manifestUrl);
+      hasPlatformInstallers = true;
+    }
+  }
+  if (!manifest.hotPatch && !manifest.installer && !hasPlatformInstallers) {
     throw new Error('更新清单不包含可用更新包');
   }
   return true;
@@ -97,5 +128,6 @@ module.exports = {
   isAllowedReleaseUrl,
   canonicalManifestPayload,
   verifyManifestSignature,
+  selectPlatformInstaller,
   verifyUpdateManifest,
 };

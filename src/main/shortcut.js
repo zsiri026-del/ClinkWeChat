@@ -3,6 +3,7 @@
 const { app, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { ROOT, APP_ID, LEGACY_APP_IDS, APP_DISPLAY_NAME, assetPath, dbg } = require('./config');
 const {
   resolveExecutablePath,
@@ -127,7 +128,78 @@ function buildShortcutOptions(info, iconPath) {
   };
 }
 
+function escapeDesktopExecArg(value, { isExecutable = false } = {}) {
+  const s = String(value || '');
+  if (!s || /[\r\n\0]/.test(s)) {
+    throw new Error('Desktop Entry Exec 参数包含非法控制字符');
+  }
+  if (isExecutable && s.includes('=')) {
+    throw new Error('Desktop Entry 规范禁止可执行文件路径包含 "="');
+  }
+  // Per Freedesktop Desktop Entry Spec 1.4:
+  // 1) Literal '%' must be doubled ('%%') so it is not expanded as a field code.
+  // 2) String unescaping runs before Exec quoting, so backslashes inside quoted Exec args
+  //    must be doubled again: '\' -> '\\\\', and '"', '`', '$' -> '\\"', '\\`', '\\$'.
+  const pctEscaped = s.replace(/%/g, '%%');
+  if (!/[\s"'`$\\;&<>|()!*?~#=]/.test(s)) return pctEscaped;
+  const quoted = pctEscaped.replace(/\\/g, '\\\\\\\\').replace(/(["`$])/g, '\\\\$1');
+  return `"${quoted}"`;
+}
+
+function buildLinuxDesktopEntry({ execPath, iconPath, name = SHORTCUT_NAME, args = [] } = {}) {
+  const execParts = [escapeDesktopExecArg(execPath || '/usr/bin/clink-wechat', { isExecutable: true })];
+  for (const a of args) execParts.push(escapeDesktopExecArg(a));
+  execParts.push('%U');
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    `Name=${name}`,
+    `Name[zh_CN]=${name}`,
+    `GenericName=${name}`,
+    `Comment=${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
+    `Comment[zh_CN]=${APP_DISPLAY_NAME} · 在线客服桌面客户端`,
+    `Exec=${execParts.join(' ')}`,
+    `Icon=${iconPath || 'clink-wechat'}`,
+    'Terminal=false',
+    'Categories=Network;InstantMessaging;Chat;',
+    'StartupNotify=true',
+    'StartupWMClass=clink-wechat',
+    '',
+  ].join('\n');
+}
+
+function installLinuxDesktopShortcut() {
+  const desktop = getDesktopDir();
+  fs.mkdirSync(desktop, { recursive: true });
+  const exe = resolveExecutablePath();
+  const siblingLauncher = path.join(path.dirname(exe), 'clink-wechat-launcher.sh');
+  const launchTarget = fs.existsSync(siblingLauncher) ? siblingLauncher : exe;
+  const args = app && app.isPackaged ? [] : [ROOT];
+  const systemIcon = '/usr/share/icons/hicolor/256x256/apps/clink-wechat.png';
+  const iconPath = fs.existsSync(systemIcon) ? 'clink-wechat' : assetPath('icon-v2.png');
+
+  const desktopFile = path.join(desktop, `${SHORTCUT_NAME}.desktop`);
+  const content = buildLinuxDesktopEntry({ execPath: launchTarget, iconPath, name: SHORTCUT_NAME, args });
+  fs.writeFileSync(desktopFile, content, { encoding: 'utf8', mode: 0o755 });
+  try { fs.chmodSync(desktopFile, 0o755); } catch {}
+  try {
+    execFileSync('gio', ['set', desktopFile, 'metadata::trusted', 'true'], { stdio: 'ignore', timeout: 2000 });
+  } catch {
+    /* optional on minimal desktop environments */
+  }
+  console.log('shortcut:', true, desktopFile);
+  return true;
+}
+
 function installDesktopShortcut() {
+  if (process.platform === 'linux') {
+    try {
+      return installLinuxDesktopShortcut();
+    } catch (err) {
+      dbg('linux-shortcut-err:' + err);
+      return false;
+    }
+  }
   const desktop = getDesktopDir();
   const lnk = path.join(desktop, `${SHORTCUT_NAME}.lnk`);
   const iconPath = resolveShortcutIcon();
@@ -252,6 +324,7 @@ module.exports = {
   LEGACY_SHORTCUT_NAMES,
   getShortcutCandidateDirs,
   isOwnedShortcut,
+  buildLinuxDesktopEntry,
   installDesktopShortcut,
   migrateLegacyDesktopShortcut,
 };

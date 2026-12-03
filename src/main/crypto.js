@@ -4,7 +4,12 @@ const { safeStorage } = require('electron');
 
 function isEncryptionAvailable() {
   try {
-    return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) return false;
+    if (process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function') {
+      const backend = safeStorage.getSelectedStorageBackend();
+      if (backend === 'basic_text' || backend === 'unknown') return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -12,7 +17,11 @@ function isEncryptionAvailable() {
 
 function encSecret(plain) {
   if (!isEncryptionAvailable()) {
-    throw new Error('系统安全加密不可用，已拒绝明文保存密码');
+    const msg =
+      process.platform === 'linux'
+        ? '系统密钥环未就绪，已拒绝明文保存密码（请确认已启用 gnome-keyring 等密钥环服务）'
+        : '系统安全加密不可用，已拒绝明文保存密码';
+    throw new Error(msg);
   }
   try {
     return { enc: true, v: safeStorage.encryptString(String(plain)).toString('base64') };

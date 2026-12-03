@@ -64,8 +64,12 @@ const patchName = `hot-patch-${version}.json.gz`;
 const patchBuf = zlib.gzipSync(Buffer.from(JSON.stringify({ version, files }), 'utf8'), { level: 9 });
 const setupName = `KefuOnline-${version}-Setup-x64.exe`;
 const portableName = `KefuOnline-${version}-Portable-x64.exe`;
+const debName = `KefuOnline-${version}-kylin-amd64.deb`;
+const linuxPortableName = `KefuOnline-${version}-kylin-amd64-portable.tar.gz`;
 const setupPath = path.join(distDir, setupName);
 const portablePath = path.join(distDir, portableName);
+const debPath = path.join(distDir, debName);
+const linuxPortablePath = path.join(distDir, linuxPortableName);
 
 const minShellVersion = process.env.MIN_SHELL_VERSION || pkg.minShellVersion || '2.2.0';
 const manifest = {
@@ -81,15 +85,33 @@ const manifest = {
 };
 
 const sumLines = [`${sha256(patchBuf)}  ${patchName}`];
+const installers = {};
 if (fs.existsSync(setupPath)) {
   const b = fs.readFileSync(setupPath);
   const h = sha256(b);
-  manifest.installer = { url: `${baseUrl}/${setupName}`, sha256: h, size: b.length };
+  const art = { url: `${baseUrl}/${setupName}`, sha256: h, size: b.length };
+  manifest.installer = art;
+  installers['win32-x64'] = art;
   sumLines.unshift(`${h}  ${setupName}`);
 }
 if (fs.existsSync(portablePath)) {
   const b = fs.readFileSync(portablePath);
   sumLines.splice(1, 0, `${sha256(b)}  ${portableName}`);
+}
+if (fs.existsSync(debPath)) {
+  const b = fs.readFileSync(debPath);
+  const h = sha256(b);
+  installers['linux-x64'] = { url: `${baseUrl}/${debName}`, sha256: h, size: b.length };
+  sumLines.push(`${h}  ${debName}`);
+}
+if (fs.existsSync(linuxPortablePath)) {
+  const b = fs.readFileSync(linuxPortablePath);
+  const h = sha256(b);
+  installers['linux-x64-portable'] = { url: `${baseUrl}/${linuxPortableName}`, sha256: h, size: b.length };
+  sumLines.push(`${h}  ${linuxPortableName}`);
+}
+if (Object.keys(installers).length > 0) {
+  manifest.installers = installers;
 }
 
 if (privPem) {

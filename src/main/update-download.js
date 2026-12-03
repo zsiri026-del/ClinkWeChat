@@ -64,15 +64,48 @@ function verifyFileSha256(filePath, expectedSha256) {
   }
 }
 
+function resolveInstallerFileName(infoUrl, version, sha256, platform = process.platform) {
+  const safeVer = String(version || '0.0.0').replace(/[^0-9A-Za-z._-]/g, '');
+  const tag = String(sha256 || '').toLowerCase().slice(0, 8);
+  let pathname = '';
+  try {
+    pathname = new URL(infoUrl).pathname.toLowerCase();
+  } catch {
+    pathname = String(infoUrl || '').toLowerCase();
+  }
+  if (pathname.endsWith('.deb')) return `KefuOnline-${safeVer}-${tag}-kylin-amd64.deb`;
+  if (pathname.endsWith('.tar.gz')) return `KefuOnline-${safeVer}-${tag}-kylin-amd64-portable.tar.gz`;
+  if (pathname.endsWith('.appimage')) return `KefuOnline-${safeVer}-${tag}-linux-x64.AppImage`;
+  if (pathname.endsWith('.exe')) return `KefuOnline-${safeVer}-${tag}-Setup-x64.exe`;
+  return platform === 'linux'
+    ? `KefuOnline-${safeVer}-${tag}-kylin-amd64.deb`
+    : `KefuOnline-${safeVer}-${tag}-Setup-x64.exe`;
+}
+
+function ensurePrivateUpdateDir() {
+  const dir = path.join(app.getPath('userData'), 'updates');
+  if (process.platform === 'win32') {
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error('更新目录路径异常，已拒绝写入');
+  }
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    throw new Error('更新目录归属异常，已拒绝写入');
+  }
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
+
 async function downloadInstaller(info, version) {
   if (!info || !info.url || !isSha256Hex(info.sha256)) {
     throw new Error('安装包缺少有效的地址或 SHA-256 摘要');
   }
-  const safeVer = String(version || '0.0.0').replace(/[^0-9A-Za-z._-]/g, '');
-  const tag = String(info.sha256).toLowerCase().slice(0, 8);
-  const dir = path.join(app.getPath('temp'), 'clink-update');
-  fs.mkdirSync(dir, { recursive: true });
-  const dest = path.join(dir, `KefuOnline-${safeVer}-${tag}-Setup-x64.exe`);
+  const dir = ensurePrivateUpdateDir();
+  const dest = path.join(dir, resolveInstallerFileName(info.url, version, info.sha256));
   if (verifyFileSha256(dest, info.sha256)) return dest;
 
   const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
@@ -99,10 +132,14 @@ async function downloadInstaller(info, version) {
       },
     });
 
-    await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(tmp));
+    const wsOpts = process.platform === 'win32' ? undefined : { mode: 0o600 };
+    await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(tmp, wsOpts));
     const actual = hash.digest('hex');
     if (actual !== String(info.sha256).toLowerCase()) {
       throw new Error('安装包 SHA-256 校验失败');
+    }
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(tmp, 0o600); } catch {}
     }
     fs.renameSync(tmp, dest);
     return dest;
@@ -118,5 +155,6 @@ module.exports = {
   fetchBufferLimited,
   fetchJsonWithTimeout,
   verifyFileSha256,
+  resolveInstallerFileName,
   downloadInstaller,
 };

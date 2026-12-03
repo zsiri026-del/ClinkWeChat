@@ -14,7 +14,11 @@ function persistList(list) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
+    const opts = process.platform === 'win32' ? 'utf8' : { encoding: 'utf8', mode: 0o600 };
+    fs.writeFileSync(tmp, JSON.stringify(list, null, 2), opts);
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(tmp, 0o600); } catch {}
+    }
     fs.renameSync(tmp, file);
     return true;
   } catch {

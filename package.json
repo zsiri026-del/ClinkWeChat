@@ -12,6 +12,7 @@
     "check": "node scripts/check-syntax.mjs",
     "test": "node --test tests/*.test.mjs",
     "build": "electron-builder --win",
+    "build:linux": "node scripts/build-linux-kylin.mjs",
     "patch": "node scripts/make-hot-patch.mjs",
     "note": "node scripts/changelog-add.mjs",
     "icon": "electron scripts/render-icon.js",

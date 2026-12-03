@@ -15,7 +15,7 @@ const { registerIpc } = require('./ipc');
 const { installDesktopShortcut, migrateLegacyDesktopShortcut } = require('./shortcut');
 
 applyChromiumFlags();
-app.setAppUserModelId(APP_ID);
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 function cleanupAll() {
   ctx.quitting = true;

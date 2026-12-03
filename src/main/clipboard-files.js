@@ -11,6 +11,13 @@ const MAX_FILES_PER_PASTE = 10;
 const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 const PS_TIMEOUT_MS = 2500;
+const LINUX_CLIP_TIMEOUT_MS = 2000;
+const LINUX_URI_FORMATS = Object.freeze([
+  'text/uri-list',
+  'electron application/osclipboard;format="text/uri-list"',
+  'x-special/gnome-copied-files',
+  'electron application/osclipboard;format="x-special/gnome-copied-files"',
+]);
 
 const MIME_MAP = Object.freeze({
   '.png': 'image/png',
@@ -86,15 +93,16 @@ function parseDropFilesBuffer(buf) {
   return out;
 }
 
-function parseUriList(uriListText) {
+function parseUriList(uriListText, platform = process.platform) {
   if (typeof uriListText !== 'string' || !uriListText.trim()) return [];
   const out = [];
+  const isWin = platform === 'win32';
   for (const rawLine of uriListText.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     if (/^file:\/\//i.test(line)) {
       try {
-        out.push(fileURLToPath(line));
+        out.push(fileURLToPath(line, { windows: isWin }));
       } catch {
         /* ignore malformed file URI */
       }
@@ -103,25 +111,90 @@ function parseUriList(uriListText) {
   return out;
 }
 
+function parseGnomeCopiedFiles(rawText, platform = process.platform) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return [];
+  const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const start = /^(copy|cut)$/i.test(lines[0]) ? 1 : 0;
+  return parseUriList(lines.slice(start).join('\n'), platform);
+}
+
+function runClipboardCli(cmd, args) {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      { timeout: LINUX_CLIP_TIMEOUT_MS, encoding: 'utf8', maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve('');
+          return;
+        }
+        resolve(String(stdout));
+      },
+    );
+  });
+}
+
+async function readLinuxClipboardFilesViaCli() {
+  const candidates = [];
+  if (process.env.WAYLAND_DISPLAY) {
+    candidates.push(
+      ['wl-paste', ['--no-newline', '--type', 'text/uri-list'], parseUriList],
+      ['wl-paste', ['--no-newline', '--type', 'x-special/gnome-copied-files'], parseGnomeCopiedFiles],
+    );
+  }
+  if (process.env.DISPLAY) {
+    candidates.push(
+      ['xclip', ['-o', '-selection', 'clipboard', '-t', 'text/uri-list'], parseUriList],
+      ['xclip', ['-o', '-selection', 'clipboard', '-t', 'x-special/gnome-copied-files'], parseGnomeCopiedFiles],
+    );
+  }
+  for (const [cmd, args, parser] of candidates) {
+    const out = await runClipboardCli(cmd, args);
+    const parsed = parser(out, 'linux');
+    if (parsed.length > 0) return parsed;
+  }
+  return [];
+}
+
 async function hasClipboardFiles() {
   try {
     if (typeof clipboard.has === 'function') {
       const hasUriList = await Promise.resolve(clipboard.has('text/uri-list'));
       if (hasUriList) return true;
+      if (process.platform === 'linux') {
+        for (const fmt of LINUX_URI_FORMATS.slice(1)) {
+          const ok = await Promise.resolve(clipboard.has(fmt)).catch(() => false);
+          if (ok) return true;
+        }
+      }
     }
-    if (process.platform === 'win32' && typeof clipboard.read === 'function') {
+    if ((process.platform === 'win32' || process.platform === 'linux') && typeof clipboard.read === 'function') {
       const items = await clipboard.read();
       if (Array.isArray(items)) {
         for (const item of items) {
           const types = Array.isArray(item && item.types) ? item.types : [];
           if (types.includes('text/uri-list')) return true;
+          if (process.platform === 'linux' && types.some((t) => LINUX_URI_FORMATS.includes(t))) {
+            return true;
+          }
         }
       }
     }
-    return false;
   } catch {
-    return false;
+    /* fallback below */
   }
+
+  if (process.platform === 'linux') {
+    try {
+      const cliPaths = await readLinuxClipboardFilesViaCli();
+      if (cliPaths.length > 0) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function readDropListViaPowerShell() {
@@ -156,13 +229,22 @@ async function readClipboardFilePaths() {
     if (typeof clipboard.read === 'function') {
       const items = await clipboard.read();
       if (Array.isArray(items)) {
+        const wanted = process.platform === 'linux' ? LINUX_URI_FORMATS : ['text/uri-list'];
         for (const item of items) {
           const types = Array.isArray(item && item.types) ? item.types : [];
-          if (!types.includes('text/uri-list')) continue;
-          const blob = await item.getType('text/uri-list');
-          const text = blob && typeof blob.text === 'function' ? await blob.text() : String(blob || '');
-          const parsed = parseUriList(text);
-          if (parsed.length > 0) return parsed;
+          for (const fmt of wanted) {
+            if (!types.includes(fmt)) continue;
+            try {
+              const blob = await item.getType(fmt);
+              const text = blob && typeof blob.text === 'function' ? await blob.text() : String(blob || '');
+              const parsed = fmt.includes('gnome-copied-files')
+                ? parseGnomeCopiedFiles(text)
+                : parseUriList(text);
+              if (parsed.length > 0) return parsed;
+            } catch {
+              /* try next format */
+            }
+          }
         }
       }
     }
@@ -173,6 +255,9 @@ async function readClipboardFilePaths() {
   if (process.platform === 'win32') {
     const psPaths = await readDropListViaPowerShell();
     if (psPaths.length > 0) return psPaths;
+  } else if (process.platform === 'linux') {
+    const cliPaths = await readLinuxClipboardFilesViaCli();
+    if (cliPaths.length > 0) return cliPaths;
   }
   return [];
 }
@@ -281,6 +366,7 @@ module.exports = {
   parseFileNameWBuffer,
   parseDropFilesBuffer,
   parseUriList,
+  parseGnomeCopiedFiles,
   hasClipboardFiles,
   readClipboardFilePaths,
   collectValidFiles,
