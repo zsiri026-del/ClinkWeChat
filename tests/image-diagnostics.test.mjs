@@ -17,7 +17,7 @@ function fixture() {
   const module = {};
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     module, require: createRequire(file), URL, process,
-    setTimeout(fn, ms) { assert.equal(ms, 300000); timeout = fn; },
+    setTimeout(fn, ms) { assert.equal(ms, 600000); timeout = fn; },
     clearTimeout() {},
   });
   const send = (name, data) => debug.emit('message', {}, 'Network.' + name, { requestId: 'r', ...data });
@@ -28,7 +28,7 @@ function fixture() {
   return { debug, send, image, capture: module.exports.createCapture(debug), expire: () => timeout() };
 }
 
-test('image metrics only: no URL, cookies, headers or untrusted error text; timings are bounded', async () => {
+test('anonymous request metrics: no URL, cookies, headers or untrusted error text; timings are bounded', async () => {
   const { capture, image, send, debug } = fixture();
   await capture.start();
   send('requestWillBeSent', { type: 'Fetch', request: { url: 'https://sensitive.example' } });
@@ -60,8 +60,8 @@ test('diagnostics stop on timeout, limit, debugger detach or attach conflict', a
     await capture.start();
     if (reason === 'timeout') expire();
     if (reason === 'limit') {
-      for (let i = 0; i < 501; i++) image(String(i));
-      assert.equal(capture.report.rows.length, 500);
+      for (let i = 0; i < 3001; i++) image(String(i));
+      assert.equal(capture.report.rows.length, 3000);
     }
     if (reason === 'detached') debug.emit('detach');
     assert.equal(capture.report.stopped, reason);
@@ -72,4 +72,67 @@ test('diagnostics stop on timeout, limit, debugger detach or attach conflict', a
   debug.attach();
   await assert.rejects(capture.start(), /busy/);
   assert(debug.isAttached());
+});
+
+test('anonymous IDs separate changed queries; redirects, cache and errors are attributed', async () => {
+  const { capture, send } = fixture();
+  await capture.start();
+  const request = (suffix, id = 'r', extra = {}) => send('requestWillBeSent', {
+    requestId: id, type: 'Fetch', timestamp: 2,
+    request: { method: 'GET', url: 'https://private.example/ticket/abc?sig=' + suffix }, ...extra,
+  });
+  const response = { status: 200, mimeType: 'image/png', protocol: 'h2',
+    headers: { 'Cache-Control': 'no-store, max-age=12', ETag: 'PRIVATE' },
+    timing: { requestTime: 2, sendStart: 1, sendEnd: 2, receiveHeadersStart: 502, receiveHeadersEnd: 504 } };
+  request('PRIVATE');
+  send('responseReceived', { timestamp: 2.51, response });
+  send('dataReceived', { timestamp: 2.52, dataLength: 1200 });
+  send('loadingFinished', { timestamp: 2.55, encodedDataLength: 1220 });
+  request('PRIVATE');
+  send('requestServedFromCache', {});
+  send('responseReceived', { timestamp: 2.52, response });
+  send('loadingFinished', { timestamp: 2.55, encodedDataLength: 0 });
+  request('SECOND');
+  request('THIRD','r',{ timestamp: 2.2, redirectResponse: {status:302} });
+  send('loadingFailed', { timestamp: 2.6, errorText: 'net::ERR_TIMED_OUT' });
+  request('FOURTH','pending',{type:'XHR'});
+  await capture.stop('manual');
+  const { rows, summary } = capture.report;
+  assert.equal(rows.length, 5);
+  assert.equal(rows[1].repeatOf, rows[0].id);
+  assert.equal(rows[0].pathId, rows[2].pathId);
+  assert.notEqual(rows[0].resourceId, rows[2].resourceId);
+  assert.equal(rows[2].outcome,'redirect');
+  assert.equal(rows[3].redirectFrom,rows[2].id);
+  assert.equal(rows[3].error,'net::ERR_TIMED_OUT');
+  assert.equal(rows[0].sendMs,1);
+  assert.equal(rows[0].receiveHeadersMs,2);
+  assert.equal(rows[0].firstChunkMs,520);
+  assert.equal(rows[0].bodyBytes,1200);
+  assert.equal(rows[0].cachePolicy.noStore,true);
+  assert.equal(rows[0].cachePolicy.maxAgeSec,12);
+  assert.equal(summary.medianWaitMs,500);
+  assert.equal(summary.waitPct,90.9);
+  assert.equal(summary.repeatGets,1);
+  assert.equal(summary.cacheHits,1);
+  assert.equal(summary.errors,1);
+  assert.equal(summary.pending,1);
+  assert.equal(summary.repeatNetwork,0);
+  assert.doesNotMatch(JSON.stringify(capture.report), /private|SECOND|THIRD|FOURTH|ticket|sig=|https:|cookie/i);
+});
+
+test('a non-image request or an incomplete download is not a measured image', async () => {
+  const { capture, image, send } = fixture();
+  await capture.start();
+  send('requestWillBeSent', { timestamp: 1, type:'XHR', request:{method:'POST',url:'https://example.test/',postData:'PRIVATE'} });
+  send('responseReceived', { timestamp: 1.2,response:{status:503,mimeType:'text/plain'} });
+  send('loadingFinished', { timestamp: 1.3,encodedDataLength:600 });
+  image('unfinished');
+  await capture.stop('timeout');
+  assert.equal(capture.report.summary.requests,2);
+  assert.equal(capture.report.summary.images,1);
+  assert.equal(capture.report.summary.measuredImages,0);
+  assert.equal(capture.report.summary.p50Ms,null);
+  assert.equal(capture.report.summary.errors,1);
+  assert.doesNotMatch(JSON.stringify(capture.report), /example|PRIVATE/i);
 });

@@ -68,6 +68,8 @@ function installImageHints() {
   function prioritizeVisible() {
     // Read the whole batch before changing loading hints, avoiding per-image layout.
     const ready = [];
+    const nearby = [];
+    const mayWarm = !navigator.connection?.saveData && !/^(slow-)?2g$/.test(navigator.connection?.effectiveType || '');
     for (const img of pending) {
       if (img.loading !== 'lazy') continue;
       if (!img.isConnected) {
@@ -77,11 +79,20 @@ function installImageHints() {
       const rect = img.getBoundingClientRect();
       if (rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) {
         ready.push(img);
+      } else if (mayWarm && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < innerWidth) {
+        const distance = Math.max(-rect.bottom, rect.top - innerHeight);
+        if (distance <= 2000) nearby.push({ img, distance });
       }
     }
     pending.clear();
     for (const img of ready) {
       if (img.isConnected && !img.hasAttribute('fetchpriority')) img.fetchPriority = 'high';
+      img.loading = 'eager';
+    }
+    // Warm the two closest off-screen images per insertion batch using their own native requests.
+    for (const { img } of nearby.sort((a, b) => a.distance - b.distance).slice(0, 2)) {
+      if (img.complete || img.hasAttribute('fetchpriority') || img.hasAttribute('srcset')) continue;
+      img.fetchPriority = 'low';
       img.loading = 'eager';
     }
   }
