@@ -15,6 +15,8 @@ const { confirmBootSuccess } = require('./boot-meta');
 const { registerWindowIpc } = require('./ipc-window');
 const { registerAccountIpc, clearPendingCapture } = require('./ipc-accounts');
 
+const { diagnostics, discardCapture } = require('./image-diagnostics');
+
 let registered = false;
 
 function registerIpc(createWinFn) {
@@ -60,10 +62,13 @@ function registerIpc(createWinFn) {
     openSafeExternal(url || TARGET_URL);
   });
 
+  ipcMain.handle('app:image-diagnostics', (e) => isShellSender(e) ? diagnostics() : '');
+
   ipcMain.handle('app:clear', async (e) => {
     if (!isShellSender(e)) return false;
     cancelAutoFill();
     clearPendingCapture();
+    discardCapture();
     await clearSessionDataSafe();
     if (ctx.view && !ctx.view.webContents.isDestroyed()) {
       ctx.view.setVisible(false);

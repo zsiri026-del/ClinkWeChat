@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('app', {
   zoom: (delta) => ipcRenderer.send('app:zoom', delta),
   zoomReset: () => ipcRenderer.send('app:zoom-reset'),
   reload: () => ipcRenderer.send('app:reload'),
+  imageDiagnostics: () => ipcRenderer.invoke('app:image-diagnostics'),
   devtools: () => ipcRenderer.send('app:devtools'),
   external: () => ipcRenderer.send('app:external'),
   clear: () => ipcRenderer.invoke('app:clear'),

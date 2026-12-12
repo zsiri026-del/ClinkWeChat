@@ -413,3 +413,53 @@ test('image save-as default filename uses Windows-safe timestamp format YYYY-MM-
   const ctxMenuSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'context-menu.js'), 'utf8');
   assert.match(ctxMenuSrc, /saveImageFromUrl\(imgUrl\)/);
 });
+
+test('automatic trims retain HTTP/DNS, including a concurrent manual clear', async () => {
+  const calls = [];
+  const sess = {
+    clearCache: () => calls.push('http'),
+    clearCodeCaches: () => calls.push('code'),
+    clearHostResolverCache: () => calls.push('dns'),
+  };
+  const modules = {
+    electron: { app: { getAppMetrics: () => [] }, session: { fromPartition: () => sess } },
+    './config': { dbg() {} }, './state': { ctx: {}, send() {} }, './store': {},
+  };
+  const mod = {};
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/main/memory.js'), 'utf8'), {
+    module: mod, require: (id) => modules[id],
+  });
+  const { optimizeMemory } = mod.exports;
+  await optimizeMemory('threshold');
+  assert.deepEqual(calls, ['code']);
+  const background = optimizeMemory('idle-tray');
+  const manual = optimizeMemory('manual');
+  assert.equal((await background).reason, 'idle-tray');
+  assert.equal((await manual).reason, 'manual');
+  assert.deepEqual(calls, ['code', 'code', 'http', 'code', 'dns']);
+});
+
+test('trusted DOM can show before image load; overlays and main-frame failures still win', () => {
+  const wc = new (require('node:events').EventEmitter)();
+  wc.setWindowOpenHandler = () => {};
+  wc.getURL = () => 'https://agent-bj.clink.cn/';
+  const visibility = [];
+  const view = { webContents: wc, setVisible: (v) => visibility.push(v) };
+  const ctx = { view, overlayOpen: true };
+  const mod = {};
+  const modules = {
+    './config': require('../src/main/config.js'), './state': { ctx, send() {} },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/main/view-events.js'), 'utf8'), {
+    module: mod, process: { env: {} }, require: (id) => modules[id] || {},
+  });
+  mod.exports.bindViewEvents(view, () => {});
+  wc.emit('dom-ready');
+  assert.deepEqual(visibility, []);
+  ctx.overlayOpen = false;
+  wc.emit('dom-ready');
+  assert.deepEqual(visibility, [true]);
+  wc.emit('did-fail-load', {}, -2, 'failed', wc.getURL(), true);
+  wc.emit('dom-ready');
+  assert.deepEqual(visibility, [true, false]);
+});
