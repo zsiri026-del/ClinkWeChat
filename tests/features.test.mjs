@@ -463,3 +463,58 @@ test('trusted DOM can show before image load; overlays and main-frame failures s
   wc.emit('dom-ready');
   assert.deepEqual(visibility, [true, false]);
 });
+
+test('slow HTTP/1.1 preflight retires only that origin for 90s without replaying a POST', () => {
+  const handlers = {};
+  const webRequest = {};
+  for (const name of ['onBeforeSendHeaders', 'onResponseStarted', 'onErrorOccurred']) {
+    webRequest[name] = (filter, fn) => {
+      assert.deepEqual([...filter.types], ['xhr']);
+      assert.deepEqual([...filter.urls], ['https://*/*']);
+      assert(!handlers[name]);
+      handlers[name] = fn;
+    };
+  }
+  const sess = { webRequest, on() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+  const modules = {
+    electron: { session: { fromPartition: () => sess } },
+    './config': require('../src/main/config.js'),
+  };
+  const mod = {};
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/main/session-setup.js'), 'utf8'), {
+    module: mod, URL, require: id => modules[id] || {},
+  });
+  mod.exports.initSiteSession();
+  mod.exports.initSiteSession();
+  const url = 'https://api.clink.cn/one';
+  const request = (timestamp, method = 'POST', target = url) => {
+    const replies = [];
+    handlers.onBeforeSendHeaders({ timestamp, url: target, id: 7, method,
+      requestHeaders: { connection: 'keep-alive', 'X-Test': 'intact' } }, r => replies.push(r));
+    assert.equal(replies.length, 1);
+    return replies[0].requestHeaders;
+  };
+  const finish = (timestamp, statusLine = 'HTTP/1.1 200 OK', extra = {}) =>
+    handlers.onResponseStarted({ id: 7, url, timestamp, statusLine, ...extra });
+  for (const [duration, status, extra] of [[4999], [5200, 'HTTP/2 200'], [5500, 'HTTP/1.1 503'], [5700, undefined, { fromCache: true }]]) {
+    request(0, 'OPTIONS');
+    finish(duration, status, extra);
+    assert.equal(request(6000), undefined);
+  }
+  request(0, 'OPTIONS');
+  handlers.onErrorOccurred({ id: 7 });
+  finish(7000);
+  assert.equal(request(8000), undefined);
+  request(9000, 'GET');
+  finish(34000);
+  assert.equal(request(35000), undefined);
+  request(36000, 'OPTIONS');
+  finish(41000);
+  assert.equal(request(42000, 'POST', 'https://other.clink.cn/'), undefined);
+  assert.equal(request(42000, 'POST', 'https://api.clink.cn:8443/'), undefined);
+  assert.deepEqual(request(42000), { connection: 'close', 'X-Test': 'intact' });
+  assert.equal(request(43000, 'OPTIONS', url + '/two').connection, 'close');
+  finish(49000);
+  assert.equal(request(130999).connection, 'close');
+  assert.equal(request(131000), undefined);
+});

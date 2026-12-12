@@ -38,12 +38,21 @@ function summarize(rows) {
     if (r.waitMs >= 500) group.waitingOver500ms++;
   }
   const repeats = images.filter(r => r.repeatOf);
+  const api = rows.filter(r => (r.method === 'OPTIONS' || r.kind === 'XHR') &&
+    r.protocol === 'http/1.1' && !r.cache && !r.serviceWorker && Number.isFinite(r.waitMs));
+  const slow = api.filter(r => r.waitMs >= 5000);
+  const http11 = {
+    measured: api.length, reused: api.filter(r => r.reused).length,
+    slowPreflight: slow.filter(r => r.method === 'OPTIONS').length,
+    slowXhr: slow.filter(r => r.method !== 'OPTIONS').length,
+    slowReused: slow.filter(r => r.reused).length,
+  };
   const diagnosis = !total ? '无完整的非缓存成功图片计时' :
     waitPct >= 60 ? '耗时主要在请求发完至响应头开始返回，不能单凭此项区分网络与服务端' :
     downloadPct >= 60 ? '耗时主要在接收响应体，检查图片体积和传输速度' :
     '阶段分散，请对照慢请求及页面事件';
   return {
-    requests: rows.length, images: images.length, measuredImages: timed.length, byOrigin,
+    requests: rows.length, images: images.length, measuredImages: timed.length, byOrigin, http11,
     cacheHits: images.filter(r => r.cache).length,
     repeatGets: repeats.length, repeatNetwork: repeats.filter(r => !r.cache && !r.serviceWorker && r.encodedBytes > 0).length,
     errors: rows.filter(r => r.outcome === 'failed' || r.status >= 400).length,
@@ -323,6 +332,8 @@ async function diagnostics() {
     await dialog.showMessageBox(ctx.win, {
       type: 'info', title: '诊断分析', message: a.diagnosis,
       detail: '已导出 ' + a.requests + ' 条请求，含 ' + a.images + ' 条图片请求。' + timing +
+        '\nHTTP/1.1 等待响应至少 5 秒：预检 ' + a.http11.slowPreflight + '，XHR ' + a.http11.slowXhr +
+        '，其中复用连接 ' + a.http11.slowReused + '。' +
         '\n图片缓存命中 ' + a.cacheHits + '，重复 GET ' + a.repeatGets + '，全部请求异常 ' + a.errors + '，未完成 ' + a.pending + '。' +
         (prev.report.stopped === 'manual' ? '' : '\n采集自动停止：' + prev.report.stopped),
       buttons: ['知道了'],
