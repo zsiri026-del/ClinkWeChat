@@ -39,11 +39,43 @@ function isAllowedMediaDetails(permission, details) {
   return details.mediaTypes.length > 0 && details.mediaTypes.every((t) => ALLOWED_MEDIA_TYPES.has(t));
 }
 
+// A healthy preflight is short even when the application uses long polling.
+// Retire the affected origin's connections after use; never cancel or replay a request.
+function installPreflightRecovery(webRequest) {
+  const filter = { urls: ['https://*/*'], types: ['xhr'] };
+  const pending = new Map();
+  const until = new Map();
+  webRequest.onBeforeSendHeaders(filter, (r, done) => {
+    if (!isTrusted(r.initiatorOrigin) && !isTrusted(r.url)) return done({});
+    const origin = new URL(r.url).origin;
+    const recovering = r.timestamp < (until.get(origin) || 0);
+    if (!recovering) {
+      until.delete(origin);
+      if (r.method === 'OPTIONS') pending.set(r.id, r.timestamp);
+      return done({});
+    }
+    const headers = r.requestHeaders;
+    const key = Object.keys(headers).find(k => k.toLowerCase() === 'connection') || 'Connection';
+    headers[key] = 'close';
+    done({ requestHeaders: headers });
+  });
+  webRequest.onResponseStarted(filter, r => {
+    const start = pending.get(r.id);
+    if (start == null) return;
+    pending.delete(r.id);
+    if (r.timestamp - start < 5000 || r.fromCache || !/^HTTP\/1\.1 2\d\d\b/.test(r.statusLine)) return;
+    for (const [origin, end] of until) if (end <= r.timestamp) until.delete(origin);
+    until.set(new URL(r.url).origin, r.timestamp + 90000);
+  });
+  webRequest.onErrorOccurred(filter, r => pending.delete(r.id));
+}
+
 function initSiteSession() {
   if (initialized) return session.fromPartition(PARTITION);
   initialized = true;
 
   const viewSession = session.fromPartition(PARTITION);
+  installPreflightRecovery(viewSession.webRequest);
 
   viewSession.setPermissionRequestHandler((wc, permission, callback, details) => {
     const ok =

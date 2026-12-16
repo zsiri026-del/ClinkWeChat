@@ -13,7 +13,7 @@ function bindViewEvents(view, injectHookFn) {
   let loadFailed = false;
 
   const markReady = () => {
-    if (loadFailed || !ctx.view) return;
+    if (loadFailed || ctx.view !== view) return;
     if (!ctx.overlayOpen) ctx.view.setVisible(true);
     send('site-status', { state: 'ready', url: wc.getURL() });
   };
@@ -56,7 +56,11 @@ function bindViewEvents(view, injectHookFn) {
     injectHookFn(wc);
   });
 
-  wc.on('dom-ready', () => injectHookFn(wc));
+  wc.on('dom-ready', () => {
+    // Don't keep the workspace behind the loading overlay for slow subresources.
+    if (isTrusted(wc.getURL())) markReady();
+    injectHookFn(wc);
+  });
 
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;

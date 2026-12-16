@@ -62,7 +62,7 @@ async function fetchBytes(url) {
     const ua = ctx.view.webContents.getUserAgent();
     if (ua) headers['User-Agent'] = ua;
   }
-  const ac = new AbortController();
+  let ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('图片下载超时')), 30000);
   try {
     // Electron 45 Chromium URLLoader blocks manual `Referer` in session.fetch headers with ERR_BLOCKED_BY_CLIENT.
@@ -71,7 +71,10 @@ async function fetchBytes(url) {
       credentials: 'include',
       signal: ac.signal,
     });
-    if (res.status === 403 && referer && /^https?:/i.test(url) && typeof globalThis.fetch === 'function') {
+    if (res.status === 403 && !ac.signal.aborted && referer && /^https?:/i.test(url) && typeof globalThis.fetch === 'function') {
+      // Electron can keep the 403 socket open after body.cancel(). Keep the same deadline.
+      ac.abort();
+      ac = new AbortController();
       try {
         const retry = await globalThis.fetch(url, {
           headers: { ...headers, Referer: referer },
@@ -91,6 +94,10 @@ async function fetchBytes(url) {
       : Buffer.from(await res.arrayBuffer());
     if (buf.length > MAX_IMG_BYTES) throw new Error('图片体积超过 50MB 上限');
     return { buf, mime };
+  } catch (err) {
+    // An HTTP error or a rejected Content-Length can leave an unread body.
+    ac.abort();
+    throw err;
   } finally {
     clearTimeout(timer);
   }

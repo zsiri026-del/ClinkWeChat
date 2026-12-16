@@ -65,6 +65,13 @@
     bind('miOptimizeMem', () => { closePopup(); Shell.memory.runOptimize(); });
     bind('miClear', async () => { closePopup(); Shell.hasLoadedOnce = false; await window.app.clear(); });
     bind('miExternal', () => { closePopup(); window.app.external(); });
+    bind('miImageLog', async () => {
+      closePopup();
+      try {
+        const message = await window.app.imageDiagnostics();
+        if (message) Shell.flashToast(message);
+      } catch { Shell.flashToast('图片网络诊断暂不可用'); }
+    });
     bind('miDevtools', () => { closePopup(); window.app.devtools(); });
     bind('miRestart', () => { closePopup(); window.app.window('restart'); });
     bind('miQuit', () => { closePopup(); window.app.window('quit'); });

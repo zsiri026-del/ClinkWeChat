@@ -266,6 +266,90 @@
     }
   }
 
+  var UPLOAD_URL_WAIT_TIMEOUT_MS = 4000;
+  var UPLOAD_URL_SETTLE_MS = 30;
+
+  function primeFileInputAndWait(input, onReady) {
+    var wins = [];
+    if (typeof window !== 'undefined' && window && window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+      wins.push(window);
+    }
+    try {
+      var ownerWin = input && input.ownerDocument && input.ownerDocument.defaultView;
+      if (ownerWin && ownerWin.XMLHttpRequest && ownerWin.XMLHttpRequest.prototype && wins.indexOf(ownerWin) < 0) {
+        wins.push(ownerWin);
+      }
+    } catch (e) {}
+
+    var trackedXhrs = [];
+    var patches = [];
+    var seenProtos = [];
+    for (var i = 0; i < wins.length; i++) {
+      (function (w) {
+        var proto = w.XMLHttpRequest.prototype;
+        if (seenProtos.indexOf(proto) >= 0) return;
+        var origOpen = proto.open;
+        if (typeof origOpen !== 'function') return;
+        seenProtos.push(proto);
+        patches.push({ proto: proto, origOpen: origOpen });
+        proto.open = function (method, url) {
+          try {
+            if (typeof url === 'string' && url.indexOf('/api/media/upload-url') >= 0) {
+              trackedXhrs.push(this);
+            }
+          } catch (e) {}
+          return origOpen.apply(this, arguments);
+        };
+      })(wins[i]);
+    }
+
+    var primed = false;
+    try {
+      primed = primeFileInputClick(input);
+    } finally {
+      for (var p = patches.length - 1; p >= 0; p--) {
+        try { patches[p].proto.open = patches[p].origOpen; } catch (e) {}
+      }
+    }
+
+    if (!primed) {
+      onReady();
+      return;
+    }
+
+    if (!trackedXhrs.length) {
+      setTimeout(onReady, 220);
+      return;
+    }
+
+    var finished = false;
+    var remaining = trackedXhrs.length;
+    var timer = setTimeout(function () {
+      if (finished) return;
+      finished = true;
+      onReady();
+    }, UPLOAD_URL_WAIT_TIMEOUT_MS);
+
+    function onOneDone() {
+      remaining--;
+      if (remaining > 0 || finished) return;
+      finished = true;
+      clearTimeout(timer);
+      setTimeout(onReady, UPLOAD_URL_SETTLE_MS);
+    }
+
+    for (var k = 0; k < trackedXhrs.length; k++) {
+      var xhr = trackedXhrs[k];
+      if (xhr.readyState === 4) {
+        onOneDone();
+      } else if (typeof xhr.addEventListener === 'function') {
+        xhr.addEventListener('loadend', onOneDone, { once: true });
+      } else {
+        onOneDone();
+      }
+    }
+  }
+
   function assignFilesToInput(input, files) {
     function pushBatch(batch) {
       var dt = new DataTransfer();
@@ -291,12 +375,9 @@
     }
 
     // Trigger the button's click handler (without opening the OS file picker) so Clink
-    // refreshes its /api/media/upload-url token before `change` starts the OSS upload.
-    if (primeFileInputClick(input)) {
-      setTimeout(runBatches, 220);
-      return;
-    }
-    runBatches();
+    // refreshes its /api/media/upload-url token, and wait for that XHR to finish before
+    // `change` starts uploading (prevents falling back to POST /api/livechat/chat_media 502).
+    primeFileInputAndWait(input, runBatches);
   }
 
   function snapshotFileToMemory(file) {

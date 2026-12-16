@@ -413,3 +413,156 @@ test('image save-as default filename uses Windows-safe timestamp format YYYY-MM-
   const ctxMenuSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'context-menu.js'), 'utf8');
   assert.match(ctxMenuSrc, /saveImageFromUrl\(imgUrl\)/);
 });
+
+test('paste-files-hook waits for slow /api/media/upload-url XHR loadend before dispatching change', async () => {
+  const hookSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'paste-files-hook.js'), 'utf8');
+  const eventsLog = [];
+  let activeXhr = null;
+
+  class FakeXHR {
+    constructor() {
+      this.readyState = 0;
+      this._listeners = {};
+    }
+    open(method, url) {
+      this._method = method;
+      this._url = url;
+      this.readyState = 1;
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners[type]) this._listeners[type] = [];
+      this._listeners[type].push(fn);
+    }
+    finishLoad() {
+      this.readyState = 4;
+      for (const fn of this._listeners.loadend || []) fn();
+    }
+  }
+  const origOpen = FakeXHR.prototype.open;
+
+  class FakeFile {
+    constructor(parts, name, opts = {}) {
+      this.parts = parts;
+      this.name = name;
+      this.type = opts.type || '';
+      this.size = opts.size || 0;
+    }
+  }
+  class FakeDataTransfer {
+    constructor() {
+      this._files = [];
+      this.items = { add: (f) => this._files.push(f) };
+    }
+    get files() {
+      return this._files;
+    }
+  }
+  class FakeEvent {
+    constructor(type, opts = {}) {
+      this.type = type;
+      this.bubbles = !!opts.bubbles;
+      this.cancelable = !!opts.cancelable;
+      this.defaultPrevented = false;
+    }
+    preventDefault() {
+      this.defaultPrevented = true;
+    }
+  }
+
+  const clickListeners = [];
+  const fileInput = {
+    nodeType: 1,
+    tagName: 'INPUT',
+    id: 'tinetFileLoader',
+    name: 'tinetFileLoader',
+    className: '',
+    disabled: false,
+    multiple: true,
+    value: '',
+    files: [],
+    ownerDocument: null,
+    parentElement: {
+      nodeType: 1,
+      className: 'feature-btn',
+      title: '',
+      parentElement: null,
+      getBoundingClientRect: () => ({ width: 24, height: 24 }),
+    },
+    getAttribute: () => '',
+    addEventListener: (type, fn) => {
+      if (type === 'click') clickListeners.push(fn);
+    },
+    removeEventListener: (type, fn) => {
+      const i = clickListeners.indexOf(fn);
+      if (i >= 0) clickListeners.splice(i, 1);
+    },
+    dispatchEvent: (ev) => {
+      eventsLog.push(ev.type);
+      if (ev.type === 'click') {
+        for (const fn of clickListeners.slice()) fn(ev);
+        activeXhr = new FakeXHR();
+        activeXhr.open('GET', 'https://chat-ws-bj.clink.cn/api/media/upload-url?t=123', true);
+      }
+      return true;
+    },
+  };
+
+  let onPaste = null;
+  const fakeDoc = {
+    activeElement: null,
+    body: { appendChild: () => {} },
+    addEventListener: (type, fn, capture) => {
+      if (type === 'paste' && capture) onPaste = fn;
+    },
+    createElement: () => ({ setAttribute: () => {}, style: {}, textContent: '', isConnected: true }),
+    querySelectorAll: (sel) => (sel === 'input[type="file"]' ? [fileInput] : []),
+  };
+
+  const sandbox = {
+    window: {},
+    document: fakeDoc,
+    XMLHttpRequest: FakeXHR,
+    MouseEvent: FakeEvent,
+    Event: FakeEvent,
+    ClipboardEvent: FakeEvent,
+    DragEvent: FakeEvent,
+    File: FakeFile,
+    DataTransfer: FakeDataTransfer,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.window = sandbox;
+  fakeDoc.defaultView = sandbox;
+  fileInput.ownerDocument = fakeDoc;
+
+  vm.runInNewContext(hookSrc, sandbox);
+  assert.equal(typeof onPaste, 'function');
+
+  const bigZip = { name: 'installer-55mb.zip', type: 'application/zip', size: 55 * 1024 * 1024 };
+  onPaste({
+    defaultPrevented: false,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+    clipboardData: {
+      items: [{ kind: 'file', type: 'application/zip', getAsFile: () => bigZip }],
+      files: [bigZip],
+    },
+  });
+
+  // XMLHttpRequest.prototype.open must be restored immediately after primeFileInputClick
+  assert.equal(FakeXHR.prototype.open, origOpen);
+  assert.ok(activeXhr, 'click 预热应捕获到 /api/media/upload-url 请求');
+  assert.equal(eventsLog.includes('change'), false);
+
+  // Even after 280ms (> legacy 220ms), change must NOT fire while upload-url is still pending
+  await new Promise((r) => setTimeout(r, 280));
+  assert.equal(eventsLog.includes('change'), false, 'upload-url 未返回前不应提前触发 change 降级走 chat_media');
+
+  // Once upload-url completes, change fires after settle delay
+  activeXhr.finishLoad();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(eventsLog.includes('change'), true, 'upload-url 返回后应立即触发 change 走 OSS 直传');
+  assert.equal(fileInput.files.length, 1);
+  assert.equal(fileInput.files[0].name, 'installer-55mb.zip');
+});

@@ -68,7 +68,22 @@ function createWindow() {
   showFallbackTimer = setTrackedTimeout(ensureShown, 3500);
 
   win.on('focus', clearAttention);
-  win.on('restore', clearAttention);
+  // A restored native window may change client size without a final resize event.
+  let settleLayout = null;
+  const refreshView = () => {
+    if (ctx.win !== win || win.isDestroyed() || win.isMinimized()) return;
+    layoutView();
+    clearTrackedTimeout(settleLayout);
+    settleLayout = setTrackedTimeout(() => {
+      settleLayout = null;
+      if (ctx.win === win) layoutView();
+    }, 180);
+  };
+  win.on('restore', () => {
+    clearAttention();
+    refreshView();
+  });
+  win.on('show', refreshView);
   win.on('resize', scheduleLayoutView);
   win.on('maximize', layoutView);
   win.on('unmaximize', layoutView);
@@ -86,6 +101,7 @@ function createWindow() {
   });
 
   win.on('closed', () => {
+    clearTrackedTimeout(settleLayout);
     clearTrackedTimeout(showFallbackTimer);
     showFallbackTimer = null;
     destroySiteView();

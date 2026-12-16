@@ -1,5 +1,21 @@
 # 变更记录
 
+## 2.3.7 — 2026-12-16
+
+### [2026-12-16 18:50:00] fix: 修复 Ctrl+V 粘贴 50MB+ 大文件竞态降级走 chat_media 报 502 Bad Gateway 问题
+
+- 根因（由 `livechat-bj.clink.cn` 在线客服子应用前端源码与 F12 报错实证）：
+  - Clink 切换会话时默认将 `uploadFile.options` 初始化为服务端中转接口 `POST /api/livechat/chat_media`（50MB+ 文件触发网关 502 且无 CORS 头）；
+  - 手动拖拽上传会显式 `await initNewFile()` 等 `GET /api/media/upload-url` 返回阿里云 OSS 预签名地址后再 `PUT` 直传；
+  - 此前 `Ctrl+V` 触发 `#tinetFileLoader` 预热点击后仅固定等待 220ms 即派发 `change`，当 `upload-url` 响应超过 220ms 时，上传在 OSS 凭证就绪前启动并降级走 `chat_media` 触发 502。
+- 变更：
+  1. `src/inject/paste-files-hook.js` 新增 `primeFileInputAndWait(input, onReady)`：仅在预热 `click` 同步派发窗口临时捕获 `/api/media/upload-url` 的 `XMLHttpRequest`（按 `prototype` 去重并在 `finally` 中逆序立即恢复），等待该 XHR `loadend`（+ 30ms 缓冲，最长 4 秒兜底超时）后再派发 `change` 触发 OSS 直传；
+  2. `tests/features.test.mjs` 新增回归单测，覆盖慢速 `upload-url` 等待逻辑与 `XMLHttpRequest.prototype.open` 恢复校验；
+  3. 同步合入 `v2.3.3~v2.3.6` 线上热更新源码改动（工作台网络诊断、慢预检连接隔离、窗口还原修复等），避免版本回退。
+- 验证：`npm run check`、`npm test`、Ed25519 签名热更新补丁构建与验签。
+
+---
+
 ## 2.3.2 — 2026-12-02
 
 ### [2026-12-02 22:26:00] feat: 图片另存为默认文件名统一使用时间格式命名（YYYY-MM-DD_HH-mm-ss）

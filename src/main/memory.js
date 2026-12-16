@@ -12,6 +12,14 @@ let guardTimer = null;
 let inFlightOptimize = null;
 
 function applyChromiumFlags() {
+  // Chromium stream-pool ceiling, not a preconnect. Respect explicit feature overrides.
+  const enabled = app.commandLine.getSwitchValue('enable-features');
+  const disabled = app.commandLine.getSwitchValue('disable-features');
+  if (!enabled.includes('HappyEyeballsV3') && !disabled.includes('HappyEyeballsV3')) {
+    const pool = 'HappyEyeballsV3:max_stream_per_group/12';
+    app.commandLine.appendSwitch('enable-features', enabled ? enabled + ',' + pool : pool);
+  }
+
   app.commandLine.appendSwitch('disk-cache-size', String(100 * 1024 * 1024));
   app.commandLine.appendSwitch('media-cache-size', String(50 * 1024 * 1024));
   app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
@@ -39,6 +47,10 @@ function getMemoryStats() {
   };
 }
 
+function isAutoTrim(reason) {
+  return reason === 'idle-tray' || reason === 'threshold';
+}
+
 async function runOptimizeOnce(reason) {
   const before = getMemoryStats();
   const errors = [];
@@ -54,11 +66,13 @@ async function runOptimizeOnce(reason) {
   };
 
   const sess = session.fromPartition(PARTITION);
-  await tryStep('clearCache', () => sess.clearCache());
+  // Keep reusable images and DNS entries warm across automatic trims.
+  const automatic = isAutoTrim(reason);
+  if (!automatic) await tryStep('clearCache', () => sess.clearCache());
   if (typeof sess.clearCodeCaches === 'function') {
     await tryStep('clearCodeCaches', () => sess.clearCodeCaches({}));
   }
-  if (typeof sess.clearHostResolverCache === 'function') {
+  if (!automatic && typeof sess.clearHostResolverCache === 'function') {
     await tryStep('clearHostResolverCache', () => sess.clearHostResolverCache());
   }
   if (ctx.view && !ctx.view.webContents.isDestroyed()) {
@@ -88,7 +102,11 @@ async function runOptimizeOnce(reason) {
 }
 
 function optimizeMemory(reason = 'manual') {
-  if (inFlightOptimize) return inFlightOptimize;
+  if (inFlightOptimize) {
+    if (isAutoTrim(reason)) return inFlightOptimize;
+    // A manual clear must not be swallowed by a lighter background trim.
+    return inFlightOptimize.then((result) => isAutoTrim(result.reason) ? optimizeMemory(reason) : result);
+  }
   inFlightOptimize = runOptimizeOnce(reason).finally(() => {
     inFlightOptimize = null;
   });

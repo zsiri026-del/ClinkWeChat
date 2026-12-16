@@ -45,8 +45,9 @@ function injectActivityHook(wc) {
 function layoutView() {
   clearTrackedTimeout(layoutTimer);
   layoutTimer = null;
-  if (!ctx.win || ctx.win.isDestroyed() || !ctx.view) return;
+  if (!ctx.win || ctx.win.isDestroyed() || ctx.win.isMinimized() || !ctx.view || ctx.view.webContents.isDestroyed()) return;
   const { width, height } = ctx.win.getContentBounds();
+  if (width <= RAIL_W || height <= TITLE_H) return;
   ctx.view.setBounds({
     x: RAIL_W,
     y: TITLE_H,

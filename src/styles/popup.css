@@ -3,6 +3,8 @@
   left: 74px;
   bottom: 14px;
   width: 264px;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   background: var(--surface);
   border-radius: 14px;
   box-shadow: 0 14px 40px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.06);
