@@ -8,7 +8,7 @@ const { getSettings, updateSettings } = require('./store');
 const { clearAttention, notifyNewMessage } = require('./attention');
 const { scheduleAutoFill, cancelAutoFill } = require('./autofill');
 const { clearSessionDataSafe } = require('./cookies');
-const { getMemoryStats, optimizeMemory } = require('./memory');
+const { getMemoryStats, optimizeMemory, deepRecycleMemory } = require('./memory');
 const { getUpdateState, checkForUpdates, applyDownloadedUpdate } = require('./updater');
 const { readPkgVersion } = require('./semver');
 const { confirmBootSuccess } = require('./boot-meta');
@@ -90,6 +90,7 @@ function registerIpc(createWinFn) {
   ipcMain.handle('site:state', (e) => (isShellSender(e) ? ctx.lastStatus : null));
   ipcMain.handle('app:memory-stats', (e) => (isShellSender(e) ? getMemoryStats() : null));
   ipcMain.handle('app:memory-optimize', (e) => (isShellSender(e) ? optimizeMemory('manual') : null));
+  ipcMain.handle('app:memory-deep-recycle', (e) => (isShellSender(e) ? deepRecycleMemory('manual-deep') : null));
   ipcMain.handle('app:update-state', (e) => (isShellSender(e) ? getUpdateState() : null));
   ipcMain.handle('app:update-check', (e) => (isShellSender(e) ? checkForUpdates(true) : null));
   ipcMain.handle('app:update-apply', (e) => (isShellSender(e) ? applyDownloadedUpdate() : false));

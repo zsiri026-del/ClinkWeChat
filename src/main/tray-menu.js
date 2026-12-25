@@ -3,7 +3,7 @@
 const { app, Menu } = require('electron');
 const { APP_DISPLAY_NAME } = require('./config');
 const { ctx, send } = require('./state');
-const { optimizeMemory } = require('./memory');
+const { optimizeMemory, deepRecycleMemory } = require('./memory');
 const { checkForUpdates } = require('./updater');
 
 function buildTrayMenu({ showFn, refreshFn }) {
@@ -24,6 +24,7 @@ function buildTrayMenu({ showFn, refreshFn }) {
         },
       },
       { label: '立即释放内存', click: () => optimizeMemory('tray').catch(() => {}) },
+      { label: '深度释放（重载工作台）', click: () => deepRecycleMemory('tray-deep').catch(() => {}) },
       { label: '检查更新', click: () => { showFn(); checkForUpdates(true).catch(() => {}); } },
       { type: 'separator' },
       {

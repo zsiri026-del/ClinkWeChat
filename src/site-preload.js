@@ -1,11 +1,19 @@
 'use strict';
 
-const { ipcRenderer, contextBridge } = require('electron');
+const { ipcRenderer, contextBridge, webFrame } = require('electron');
 
 const MIN_GAP_MS = 2500;
 let lastPing = 0;
 let pasteFilesHandler = null;
 let pendingPasteFiles = null;
+
+ipcRenderer.on('app:clear-webframe-cache', () => {
+  try {
+    if (webFrame && typeof webFrame.clearCache === 'function') webFrame.clearCache();
+  } catch {
+    /* ignore */
+  }
+});
 
 ipcRenderer.on('site:paste-files', (_event, payload) => {
   if (typeof pasteFilesHandler === 'function') {
@@ -69,22 +77,25 @@ function installImageHints() {
     // Read the whole batch before changing loading hints, avoiding per-image layout.
     const ready = [];
     const nearby = [];
-    const mayWarm = !navigator.connection?.saveData && !/^(slow-)?2g$/.test(navigator.connection?.effectiveType || '');
-    for (const img of pending) {
-      if (img.loading !== 'lazy') continue;
-      if (!img.isConnected) {
-        ready.push(img); // Detached new Image() preloaders still need load events.
-        continue;
+    try {
+      const mayWarm = !navigator.connection?.saveData && !/^(slow-)?2g$/.test(navigator.connection?.effectiveType || '');
+      for (const img of pending) {
+        if (img.loading !== 'lazy') continue;
+        if (!img.isConnected) {
+          ready.push(img); // Detached new Image() preloaders still need load events.
+          continue;
+        }
+        const rect = img.getBoundingClientRect();
+        if (rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) {
+          ready.push(img);
+        } else if (mayWarm && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < innerWidth) {
+          const distance = Math.max(-rect.bottom, rect.top - innerHeight);
+          if (distance <= 2000) nearby.push({ img, distance });
+        }
       }
-      const rect = img.getBoundingClientRect();
-      if (rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) {
-        ready.push(img);
-      } else if (mayWarm && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < innerWidth) {
-        const distance = Math.max(-rect.bottom, rect.top - innerHeight);
-        if (distance <= 2000) nearby.push({ img, distance });
-      }
+    } finally {
+      pending.clear();
     }
-    pending.clear();
     for (const img of ready) {
       if (img.isConnected && !img.hasAttribute('fetchpriority')) img.fetchPriority = 'high';
       img.loading = 'eager';

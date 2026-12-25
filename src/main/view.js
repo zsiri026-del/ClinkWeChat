@@ -3,12 +3,13 @@
 const { WebContentsView } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { PARTITION, RAIL_W, TITLE_H, dbg } = require('./config');
-const { ctx, setTrackedTimeout, clearTrackedTimeout } = require('./state');
+const { PARTITION, TARGET_URL, RAIL_W, TITLE_H, isTrusted, dbg } = require('./config');
+const { ctx, send, setTrackedTimeout, clearTrackedTimeout } = require('./state');
 const { initSiteSession } = require('./session-setup');
 const { cancelAutoFill } = require('./autofill');
 const { cancelCookieCheck } = require('./cookies');
 const { bindViewEvents } = require('./view-events');
+const { discardCapture } = require('./image-diagnostics');
 
 let hookSource = null;
 let pasteHookSource = null;
@@ -64,15 +65,24 @@ function scheduleLayoutView() {
 function destroySiteView() {
   cancelAutoFill();
   cancelCookieCheck();
+  discardCapture();
   clearTrackedTimeout(layoutTimer);
   layoutTimer = null;
   if (ctx.view) {
+    const oldView = ctx.view;
+    ctx.view = null;
     try {
-      if (!ctx.view.webContents.isDestroyed()) ctx.view.webContents.destroy();
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.contentView && typeof ctx.win.contentView.removeChildView === 'function') {
+        ctx.win.contentView.removeChildView(oldView);
+      }
     } catch {
       /* ignore */
     }
-    ctx.view = null;
+    try {
+      if (!oldView.webContents.isDestroyed()) oldView.webContents.destroy();
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -100,4 +110,31 @@ function createSiteView(win) {
   return view;
 }
 
-module.exports = { createSiteView, layoutView, scheduleLayoutView, destroySiteView };
+function recycleSiteView() {
+  if (!ctx.win || ctx.win.isDestroyed()) return false;
+  let nextUrl = TARGET_URL;
+  let zoomLevel = 0;
+  if (ctx.view && !ctx.view.webContents.isDestroyed()) {
+    try {
+      const cur = ctx.view.webContents.getURL();
+      if (isTrusted(cur)) nextUrl = cur;
+    } catch {
+      /* fallback to TARGET_URL */
+    }
+    try {
+      zoomLevel = ctx.view.webContents.getZoomLevel() || 0;
+    } catch {
+      zoomLevel = 0;
+    }
+  }
+  destroySiteView();
+  const view = createSiteView(ctx.win);
+  if (zoomLevel !== 0) {
+    try { view.webContents.setZoomLevel(zoomLevel); } catch {}
+  }
+  send('site-status', { state: 'loading', url: nextUrl, forceOverlay: true });
+  view.webContents.loadURL(nextUrl);
+  return true;
+}
+
+module.exports = { createSiteView, layoutView, scheduleLayoutView, destroySiteView, recycleSiteView };

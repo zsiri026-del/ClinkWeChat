@@ -4,7 +4,7 @@
   const Shell = window.Shell;
   const { $, onCleanup, flashToast, setPageTitle } = Shell;
 
-  function applyStatus({ state, desc }) {
+  function applyStatus({ state, desc, forceOverlay }) {
     const dot = $('statusDot');
     const overlay = $('overlay');
     const loadingView = $('loadingView');
@@ -12,7 +12,7 @@
     if (dot) dot.dataset.state = state;
 
     if (state === 'loading') {
-      if (!Shell.hasLoadedOnce) {
+      if (!Shell.hasLoadedOnce || forceOverlay) {
         overlay.classList.remove('hidden');
         loadingView.classList.remove('hidden');
         errorView.classList.add('hidden');

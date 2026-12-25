@@ -51,7 +51,14 @@ function installPreflightRecovery(webRequest) {
     const recovering = r.timestamp < (until.get(origin) || 0);
     if (!recovering) {
       until.delete(origin);
-      if (r.method === 'OPTIONS') pending.set(r.id, r.timestamp);
+      if (r.method === 'OPTIONS') {
+        if (pending.size >= 200) {
+          for (const [id, ts] of pending) {
+            if (r.timestamp - ts > 120000 || pending.size >= 200) pending.delete(id);
+          }
+        }
+        pending.set(r.id, r.timestamp);
+      }
       return done({});
     }
     const headers = r.requestHeaders;
@@ -67,6 +74,9 @@ function installPreflightRecovery(webRequest) {
     for (const [origin, end] of until) if (end <= r.timestamp) until.delete(origin);
     until.set(new URL(r.url).origin, r.timestamp + 90000);
   });
+  if (typeof webRequest.onCompleted === 'function') {
+    webRequest.onCompleted(filter, r => pending.delete(r.id));
+  }
   webRequest.onErrorOccurred(filter, r => pending.delete(r.id));
 }
 

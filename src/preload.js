@@ -1,8 +1,16 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const disposers = new Set();
+
+ipcRenderer.on('app:clear-webframe-cache', () => {
+  try {
+    if (webFrame && typeof webFrame.clearCache === 'function') webFrame.clearCache();
+  } catch {
+    /* ignore */
+  }
+});
 
 function subscribe(channel, cb) {
   if (typeof cb !== 'function') return () => {};
@@ -36,6 +44,7 @@ contextBridge.exposeInMainWorld('app', {
   siteState: () => ipcRenderer.invoke('site:state'),
   memoryStats: () => ipcRenderer.invoke('app:memory-stats'),
   memoryOptimize: () => ipcRenderer.invoke('app:memory-optimize'),
+  memoryDeepRecycle: () => ipcRenderer.invoke('app:memory-deep-recycle'),
   onStatus: (cb) => subscribe('site-status', cb),
   onTitle: (cb) => subscribe('site-title', cb),
   onState: (cb) => subscribe('app:state', cb),

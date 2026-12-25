@@ -1,5 +1,22 @@
 # 变更记录
 
+## 2.3.8 — 2026-12-25
+
+### [2026-12-25 13:15:00] fix: 修复内存占用持续增长且点击清理无法清除问题（两级内存回收 + 深度重建工作台）
+
+- 根因：
+  - 原 `src/main/memory.js` 仅清理磁盘 HTTP/字节码/DNS 缓存，未清理渲染进程 Blink 内存图片缓存（`webFrame.clearCache()`），也未触发 V8 GC 或 Chromium 临界内存压力通知，后台自动守护甚至跳过 HTTP 缓存，导致点击清理或自动清理后内存数值几乎不动；
+  - 远端 Clink 客服 SPA 长时间运行后在渲染进程累积强引用对象，单靠常规 GC 无法回收，此前缺少保留登录态销毁重建 `WebContentsView` 的通道；
+  - `src/main/session-setup.js` 的预检跟踪表与 `src/site-preload.js` 的图片提示集合存在长期运行防残留改进空间。
+- 变更：
+  1. **一级无感深度回收**：升级 `src/main/memory.js`、`src/preload.js`、`src/site-preload.js`，清理渲染层 `webFrame.clearCache()`、在未占用调试器时执行 CDP `HeapProfiler.collectGarbage` 与 `Memory.simulatePressureNotification({ level: 'critical' })`（带 3s 超时）、主进程隔离 VM V8 GC，并等待 400ms 释放落盘后再采样；自动守护升级为 10 分钟/420 MB 触发真实内存级回收；
+  2. **二级深度释放（重建工作台进程且保留登录态）**：`src/main/view.js` 新增 `recycleSiteView()` 彻底销毁旧 `WebContentsView` 并重建新视图；手动常规清理后若仍 `>= 520 MB` 且释放不足 30 MB，提示 10 秒内再次点击内存胶囊即可重建工作台彻底释放，同时在设置与托盘菜单提供直达入口；
+  3. **防残留与统计明细**：加固 `session-setup.js`（`onCompleted` + 容量/超时驱逐）与 `site-preload.js`（`try/finally` 清空 `pending`），内存统计补齐 `otherMB` 分项展示；
+  4. 新增 `tests/memory.test.mjs` 5 组单元测试并完成真实 Electron 45 端到端回收实测。
+- 验证：`npm run check`（63/63）、`npm test`（25/25）、Electron 45 端到端实测（443MB → 405MB → 243MB）、Ed25519 签名热更新补丁构建与验签。
+
+---
+
 ## 2.3.7 — 2026-12-16
 
 ### [2026-12-16 18:50:00] fix: 修复 Ctrl+V 粘贴 50MB+ 大文件竞态降级走 chat_media 报 502 Bad Gateway 问题

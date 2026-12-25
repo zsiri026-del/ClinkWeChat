@@ -63,6 +63,7 @@
     bind('miAutoMem', () => toggleSetting('autoOptimizeMem'));
     bind('miAutoUpdate', () => toggleSetting('autoUpdate'));
     bind('miOptimizeMem', () => { closePopup(); Shell.memory.runOptimize(); });
+    bind('miDeepRecycleMem', () => { closePopup(); Shell.memory.runDeepRecycle(); });
     bind('miClear', async () => { closePopup(); Shell.hasLoadedOnce = false; await window.app.clear(); });
     bind('miExternal', () => { closePopup(); window.app.external(); });
     bind('miImageLog', async () => {
